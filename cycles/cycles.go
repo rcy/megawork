@@ -10,8 +10,17 @@ import (
 	"time"
 )
 
+type sessionState string
+
+const (
+	StateReady     sessionState = "ready"
+	StateWorking                = "working"
+	StateCompleted              = "completed"
+)
+
 type Session struct {
 	filename  string
+	State     sessionState
 	CreatedAt time.Time
 	StartedAt *time.Time
 	Periods   []*period
@@ -88,14 +97,14 @@ func (p *period) String() string {
 }
 
 func (s *Session) CurrentPeriod() *period {
-	i, ok := s.CurrentPeriodIndex()
+	i, ok := s.currentPeriodIndex()
 	if ok {
 		return s.Periods[i]
 	}
 	return nil
 }
 
-func (s *Session) CurrentPeriodIndex() (int, bool) {
+func (s *Session) currentPeriodIndex() (int, bool) {
 	if s.StartedAt == nil {
 		return -1, false
 	}
@@ -156,15 +165,12 @@ func LoadSession(filename string) (*Session, error) {
 }
 
 func (s *Session) Start(t time.Time) error {
-	// err := s.Periods[0].start()
-	// if err != nil {
-	// 	return err
-	// }
 	s.StartedAt = &t
-	err := s.ComputeSchedule()
+	err := s.computeSchedule()
 	if err != nil {
 		return err
 	}
+	s.State = StateWorking
 	err = s.Save()
 	if err != nil {
 		return err
@@ -173,9 +179,14 @@ func (s *Session) Start(t time.Time) error {
 }
 
 func (s *Session) Print(w io.Writer) error {
+	// _, err := fmt.Fprintf(w, "state=%s\n", s.State)
+	// if err != nil {
+	// 	return err
+	// }
+
 	for i, p := range s.Periods {
 		var char string
-		curPeriod, _ := s.CurrentPeriodIndex()
+		curPeriod, _ := s.currentPeriodIndex()
 		if curPeriod == i {
 			char = ">>>"
 		} else if curPeriod > i {
@@ -191,7 +202,7 @@ func (s *Session) Print(w io.Writer) error {
 	return nil
 }
 
-func (s *Session) ComputeSchedule() error {
+func (s *Session) computeSchedule() error {
 	if s.StartedAt == nil {
 		return errors.New("session has not started")
 	}
@@ -229,6 +240,7 @@ func NewSession(numCycles int, filename string) (*Session, error) {
 
 	session := Session{
 		filename:  filename,
+		State:     StateReady,
 		CreatedAt: time.Now(),
 		Periods:   periods,
 	}

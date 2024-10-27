@@ -48,15 +48,23 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
+	case "dump":
+		fmt.Printf("%#v\n", session)
 	default:
-		fmt.Println(session.CurrentPeriod())
+		switch session.State {
+		case cycles.StateReady:
+			err := session.Print(os.Stdout)
+			if err != nil {
+				log.Fatal(err)
+			}
+		case cycles.StateWorking:
+			cp := session.CurrentPeriod()
+			if cp == nil {
+				log.Fatal("no current period")
+			}
+			fmt.Println(cp)
+		default:
+			log.Fatalf("unhandled state: %s", session.State)
+		}
 	}
-
-	// if err := session.Start(); err != nil {
-	// 	log.Fatal(err)
-	// }
-
-	// period := session.CurrentPeriod()
-	// fmt.Println(period)
-
 }
