@@ -1,10 +1,13 @@
 package main
 
 import (
+	"bufio"
 	"fmt"
+	"io"
 	"log"
 	"megawork/cycles"
 	"os"
+	"strings"
 	"time"
 
 	flag "github.com/spf13/pflag"
@@ -31,6 +34,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	ui := SessionUI{*session}
 
 	switch cmd {
 	case "start":
@@ -49,22 +53,127 @@ func main() {
 			log.Fatal(err)
 		}
 	case "dump":
+		fmt.Println(session.EndAt())
 		fmt.Printf("%#v\n", session)
+	case "loop":
+		fmt.Printf("state:%s\n", session.State())
+		switch session.State() {
+		case cycles.StateReady, cycles.StateCycling:
+			if session.Prepare == "" {
+				err := ui.prepare()
+				if err != nil {
+					log.Fatal(err)
+				}
+			}
+
+			lastWorkCycle := session.LastWorkPeriod()
+			fmt.Println("lastWorkCycle", lastWorkCycle)
+			if lastWorkCycle != nil {
+				if lastWorkCycle.Review == "" {
+					err := ui.review(lastWorkCycle)
+					if err != nil {
+						log.Fatal(err)
+					}
+				}
+			}
+
+			nextWorkCycle := session.NextOrCurrentWorkPeriod()
+			fmt.Println("nextWorkCycle", nextWorkCycle)
+			if nextWorkCycle != nil {
+				if nextWorkCycle.Plan == "" {
+					err := ui.plan(nextWorkCycle)
+					if err != nil {
+						log.Fatal(err)
+					}
+				}
+			}
+		case cycles.StateCompleted:
+			fmt.Println("session is completed")
+			if session.Debrief == "" {
+				err := ui.debrief()
+				if err != nil {
+					log.Fatal(err)
+				}
+			}
+		}
 	default:
-		switch session.State {
-		case cycles.StateReady:
+		switch session.State() {
+		case cycles.StateReady, cycles.StateCompleted:
+			fmt.Println(session.State())
 			err := session.Print(os.Stdout)
 			if err != nil {
 				log.Fatal(err)
 			}
-		case cycles.StateWorking:
+		case cycles.StateCycling:
 			cp := session.CurrentPeriod()
 			if cp == nil {
 				log.Fatal("no current period")
 			}
 			fmt.Println(cp)
 		default:
-			log.Fatalf("unhandled state: %s", session.State)
+			log.Fatalf("unhandled state: %s", session.State())
 		}
 	}
+}
+
+func readline() (string, error) {
+	reader := bufio.NewReader(os.Stdin)
+
+	line, err := reader.ReadString('\n')
+	if err != nil && err != io.EOF {
+		return "", err
+	}
+
+	return strings.TrimSpace(line), nil
+	// 	fmt.Println("You entered:", line)
+
+	// 	if err == io.EOF {
+	// 		fmt.Println("Reached end of input.")
+	// 		break
+	// 	}
+	// }
+}
+
+type SessionUI struct {
+	cycles.Session
+}
+
+func (s *SessionUI) prepare() error {
+	fmt.Printf("PREPARE: what am I trying to accomplish this session (%s)?", s.Duration())
+	line, err := readline()
+	if err != nil {
+		return err
+	}
+	s.Prepare = line
+	return s.Save()
+}
+
+func (s *SessionUI) plan(p *cycles.Period) error {
+	fmt.Print("PLAN: what am I trying to accomplish this cycle? ")
+	line, err := readline()
+	if err != nil {
+		return err
+	}
+	p.Plan = line
+	return s.Save()
+}
+
+func (s *SessionUI) review(p *cycles.Period) error {
+	fmt.Print("REVIEW: did i accomplish what I planned last cycle? ")
+	line, err := readline()
+	if err != nil {
+		return err
+	}
+	p.Review = line
+	return s.Save()
+}
+
+func (s *SessionUI) debrief() error {
+	fmt.Print("DEBRIEF: How was this session? ")
+	line, err := readline()
+	if err != nil {
+		return err
+	}
+	s.Debrief = line
+	return s.Save()
 }

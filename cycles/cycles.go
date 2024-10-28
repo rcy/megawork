@@ -14,37 +14,40 @@ type sessionState string
 
 const (
 	StateReady     sessionState = "ready"
-	StateWorking                = "working"
+	StateCycling                = "cycling"
 	StateCompleted              = "completed"
 )
 
 type Session struct {
 	filename  string
-	State     sessionState
 	CreatedAt time.Time
 	StartedAt *time.Time
-	Periods   []*period
+	Prepare   string
+	Periods   []*Period
+	Debrief   string
 }
 
-func mkPeriod(kind periodKind, duration time.Duration) *period {
-	return &period{Kind: kind, Duration: duration}
-}
+// func mkPeriod(index uint, kind periodKind, duration time.Duration) *Period {
+// 	return &Period{Index: index, Kind: kind, Duration: duration}
+// }
 
-func mkPreparePeriod() *period { return mkPeriod(Prepare, 5*time.Minute) }
-func mkWorkPeriod() *period    { return mkPeriod(Work, 30*time.Minute) }
-func mkBreakPeriod() *period   { return mkPeriod(Break, 10*time.Minute) }
-func mkDebriefPeriod() *period { return mkPeriod(Debrief, 5*time.Minute) }
+//func mkWorkPeriod(index uint) *Period  { return mkPeriod(index, Work, 30*time.Minute) }
+//func mkBreakPeriod(index uint) *Period { return mkPeriod(index, Break, 10*time.Minute) }
+
+//func mkPreparePeriod() *Period { return mkPeriod(Prepare, 5*time.Minute) }
+//func mkDebriefPeriod() *Period { return mkPeriod(Debrief, 5*time.Minute) }
 
 type periodKind string
 
 const (
-	Prepare periodKind = "prepare"
-	Work               = "work"
-	Break              = "break"
-	Debrief            = "debrief"
+	//	Prepare periodKind = "prepare"
+	Work  periodKind = "work"
+	Break            = "break"
+	//Debrief            = "debrief"
 )
 
-type period struct {
+type Period struct {
+	Index     int
 	Kind      periodKind
 	Duration  time.Duration
 	StartedAt *time.Time //`json:",omitempty"`
@@ -54,7 +57,7 @@ type period struct {
 
 var ErrPeriodAlreadyStarted error = errors.New("period already started")
 
-func (p *period) start() error {
+func (p *Period) start() error {
 	if p.StartedAt != nil {
 		return ErrPeriodAlreadyStarted
 	}
@@ -63,7 +66,7 @@ func (p *period) start() error {
 	return nil
 }
 
-func (p *period) remaining() time.Duration {
+func (p *Period) remaining() time.Duration {
 	if p.StartedAt != nil {
 		if p.StartedAt.After(time.Now()) {
 			return p.Duration
@@ -82,24 +85,65 @@ func formatTimeP(t time.Time) string {
 	return t.Format(time.TimeOnly)
 }
 
-func (p *period) String() string {
+func (p *Period) String() string {
 	var startStr, endStr string
 	if p.StartedAt != nil {
 		startStr = formatTimeP(*p.StartedAt)
 		endStr = formatTimeP(p.StartedAt.Add(p.Duration))
 	}
 
-	return fmt.Sprintf("%8s - %8s\t%s\t%s\n",
+	return fmt.Sprintf("%8s - %8s\t%s\t%s\t%s\n",
 		startStr,
 		endStr,
 		p.remaining().Round(time.Second),
-		p.Kind)
+		p.Kind,
+		p.Plan)
 }
 
-func (s *Session) CurrentPeriod() *period {
+func (s *Session) CurrentPeriod() *Period {
 	i, ok := s.currentPeriodIndex()
 	if ok {
 		return s.Periods[i]
+	}
+	return nil
+}
+
+func (s *Session) PreviousPeriod(p *Period) *Period {
+	return s.Periods[p.Index-1]
+}
+
+func (s *Session) NextPeriod(p *Period) *Period {
+	return s.Periods[p.Index+1]
+}
+
+func (s *Session) LastWorkPeriod() *Period {
+	p := s.CurrentPeriod()
+
+	if p == nil {
+		return nil
+	}
+
+	for p.Index > 0 {
+		p = s.PreviousPeriod(p)
+		if p.Kind == Work {
+			return p
+		}
+	}
+	return nil
+}
+
+func (s *Session) NextOrCurrentWorkPeriod() *Period {
+	p := s.CurrentPeriod()
+
+	if p == nil {
+		p = s.Periods[0]
+	}
+
+	for p.Index < len(s.Periods) {
+		if p.Kind == Work {
+			return p
+		}
+		p = s.NextPeriod(p)
 	}
 	return nil
 }
@@ -170,7 +214,7 @@ func (s *Session) Start(t time.Time) error {
 	if err != nil {
 		return err
 	}
-	s.State = StateWorking
+	//s.State = StateWorking
 	err = s.Save()
 	if err != nil {
 		return err
@@ -223,27 +267,30 @@ func (s *Session) computeSchedule() error {
 	return nil
 }
 
+func (s *Session) addPeriod(kind periodKind, duration time.Duration) {
+	s.Periods = append(s.Periods, &Period{Index: len(s.Periods), Kind: kind, Duration: duration})
+}
+
 func NewSession(numCycles int, filename string) (*Session, error) {
 	// 1 cycle =  p w d         (3 period)
 	// 2 cycles = p w b w d     (5 periods)
 	// 3 cycles = p w b w b w d (7 periods)
 	// n cycles = 2n+1 periods
 
-	periods := []*period{}
-
-	periods = append(periods, mkPreparePeriod())
-	periods = append(periods, mkWorkPeriod())
-	for i := 0; i < numCycles-1; i++ {
-		periods = append(periods, mkBreakPeriod(), mkWorkPeriod())
-	}
-	periods = append(periods, mkDebriefPeriod())
-
 	session := Session{
-		filename:  filename,
-		State:     StateReady,
+		filename: filename,
+		//State:     StateReady,
 		CreatedAt: time.Now(),
-		Periods:   periods,
+		Periods:   []*Period{},
 	}
+
+	//periods = append(periods, mkPreparePeriod())
+	session.addPeriod(Work, 30*time.Minute)
+	for i := 0; i < numCycles-1; i++ {
+		session.addPeriod(Break, 10*time.Minute)
+		session.addPeriod(Work, 30*time.Minute)
+	}
+	//periods = append(periods, mkDebriefPeriod())
 
 	err := session.Save()
 	if err != nil {
@@ -251,4 +298,31 @@ func NewSession(numCycles int, filename string) (*Session, error) {
 	}
 
 	return &session, err
+}
+
+func (s *Session) EndAt() *time.Time {
+	if s.StartedAt == nil {
+		return nil
+	}
+	endAt := s.StartedAt.Add(s.Duration())
+	return &endAt
+}
+
+func (s *Session) Duration() time.Duration {
+	var dur time.Duration
+	for _, p := range s.Periods {
+		dur += p.Duration
+	}
+	return dur
+
+}
+
+func (s *Session) State() sessionState {
+	if s.StartedAt == nil {
+		return StateReady
+	}
+	if s.EndAt().Before(time.Now()) {
+		return StateCompleted
+	}
+	return StateCycling
 }
