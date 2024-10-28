@@ -7,6 +7,7 @@ import (
 	"log"
 	"megawork/cycles"
 	"os"
+	"os/exec"
 	"strings"
 	"time"
 
@@ -22,7 +23,16 @@ func main() {
 	cmd := flag.Arg(0)
 
 	if cmd == "init" {
-		_, err := cycles.NewSession(*numCycles, defaultSessionFilename)
+		fmt.Println("how long do want to work (2h, 30m, etc)? ")
+		line, err := readline()
+		if err != nil {
+			log.Fatal(err)
+		}
+		dur, err := time.ParseDuration(line)
+		if err != nil {
+			log.Fatal(err)
+		}
+		_, err = cycles.NewSession(dur, defaultSessionFilename)
 		if err != nil {
 			log.Fatal(err)
 		}
@@ -95,6 +105,20 @@ func main() {
 					log.Fatal(err)
 				}
 			}
+		}
+	case "edit":
+		editor := os.Getenv("EDITOR")
+		if editor == "" {
+			fmt.Println("The $EDITOR environment variable is not set")
+			return
+		}
+		cmd := exec.Command(editor, "session.json")
+		cmd.Stdin = os.Stdin
+		cmd.Stdout = os.Stdout
+		cmd.Stderr = os.Stderr
+		err := cmd.Run()
+		if err != nil {
+			log.Fatal(err)
 		}
 	default:
 		switch session.State() {

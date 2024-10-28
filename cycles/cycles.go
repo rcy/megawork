@@ -271,26 +271,20 @@ func (s *Session) addPeriod(kind periodKind, duration time.Duration) {
 	s.Periods = append(s.Periods, &Period{Index: len(s.Periods), Kind: kind, Duration: duration})
 }
 
-func NewSession(numCycles int, filename string) (*Session, error) {
-	// 1 cycle =  p w d         (3 period)
-	// 2 cycles = p w b w d     (5 periods)
-	// 3 cycles = p w b w b w d (7 periods)
-	// n cycles = 2n+1 periods
-
+func NewSession(dur time.Duration, filename string) (*Session, error) {
 	session := Session{
-		filename: filename,
-		//State:     StateReady,
+		filename:  filename,
 		CreatedAt: time.Now(),
 		Periods:   []*Period{},
 	}
 
-	//periods = append(periods, mkPreparePeriod())
 	session.addPeriod(Work, 30*time.Minute)
-	for i := 0; i < numCycles-1; i++ {
+	dur -= 30 * time.Minute
+	for dur >= 40*time.Minute {
 		session.addPeriod(Break, 10*time.Minute)
 		session.addPeriod(Work, 30*time.Minute)
+		dur -= 40 * time.Minute
 	}
-	//periods = append(periods, mkDebriefPeriod())
 
 	err := session.Save()
 	if err != nil {
