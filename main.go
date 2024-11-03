@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"megawork/bell"
 	"megawork/cycles"
 	"os"
 	"os/exec"
@@ -66,46 +67,7 @@ func main() {
 		fmt.Println(session.EndAt())
 		fmt.Printf("%#v\n", session)
 	case "loop":
-		fmt.Printf("state:%s\n", session.State())
-		switch session.State() {
-		case cycles.StateReady, cycles.StateCycling:
-			if session.Prepare == "" {
-				err := ui.prepare()
-				if err != nil {
-					log.Fatal(err)
-				}
-			}
-
-			lastWorkCycle := session.LastWorkPeriod()
-			fmt.Println("lastWorkCycle", lastWorkCycle)
-			if lastWorkCycle != nil {
-				if lastWorkCycle.Review == "" {
-					err := ui.review(lastWorkCycle)
-					if err != nil {
-						log.Fatal(err)
-					}
-				}
-			}
-
-			nextWorkCycle := session.NextOrCurrentWorkPeriod()
-			fmt.Println("nextWorkCycle", nextWorkCycle)
-			if nextWorkCycle != nil {
-				if nextWorkCycle.Plan == "" {
-					err := ui.plan(nextWorkCycle)
-					if err != nil {
-						log.Fatal(err)
-					}
-				}
-			}
-		case cycles.StateCompleted:
-			fmt.Println("session is completed")
-			if session.Debrief == "" {
-				err := ui.debrief()
-				if err != nil {
-					log.Fatal(err)
-				}
-			}
-		}
+		ui.loop()
 	case "edit":
 		editor := os.Getenv("EDITOR")
 		if editor == "" {
@@ -120,6 +82,8 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
+	case "bell":
+		bell.Play("Hero")
 	default:
 		switch session.State() {
 		case cycles.StateReady, cycles.StateCompleted:
@@ -200,4 +164,59 @@ func (s *SessionUI) debrief() error {
 	}
 	s.Debrief = line
 	return s.Save()
+}
+
+func (ui *SessionUI) loop() error {
+	var oldState = cycles.StateReady
+
+	for {
+		state := ui.State()
+		fmt.Printf("state:%s oldstate:%s\n", state, oldState)
+		if state != oldState {
+			go bell.Play("Frog")
+		}
+		oldState = state
+
+		switch state {
+		case cycles.StateReady, cycles.StateCycling:
+			if ui.Prepare == "" {
+				err := ui.prepare()
+				if err != nil {
+					return err
+				}
+			}
+
+			lastWorkCycle := ui.LastWorkPeriod()
+			fmt.Println("lastWorkCycle", lastWorkCycle)
+			if lastWorkCycle != nil {
+				if lastWorkCycle.Review == "" {
+					err := ui.review(lastWorkCycle)
+					if err != nil {
+						return err
+					}
+				}
+			}
+
+			nextWorkCycle := ui.NextOrCurrentWorkPeriod()
+			fmt.Println("nextWorkCycle", nextWorkCycle)
+			if nextWorkCycle != nil {
+				if nextWorkCycle.Plan == "" {
+					err := ui.plan(nextWorkCycle)
+					if err != nil {
+						return err
+					}
+				}
+			}
+		case cycles.StateCompleted:
+			fmt.Println("session is completed")
+			if ui.Debrief == "" {
+				err := ui.debrief()
+				if err != nil {
+					return err
+				}
+			}
+		}
+		time.Sleep(1 * time.Second)
+	}
+	return nil
 }
