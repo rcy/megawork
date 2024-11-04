@@ -209,6 +209,10 @@ func LoadSession(filename string) (*Session, error) {
 }
 
 func (s *Session) Start(t time.Time) error {
+	if s.StartedAt != nil {
+		return errors.New("session already started")
+	}
+
 	s.StartedAt = &t
 	err := s.computeSchedule()
 	if err != nil {
