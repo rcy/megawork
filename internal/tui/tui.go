@@ -32,6 +32,8 @@ type Model struct {
 	cycle    int
 	form     *form
 	noteForm *form
+	editForm *form
+	confirm  string // "", "phase", or "session"
 
 	width, height int
 	notice        string
@@ -132,6 +134,31 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.clearStatus()
 			return m, tea.Quit
 		}
+		if m.confirm != "" {
+			switch msg.String() {
+			case "y", "Y", "enter":
+				action := m.confirm
+				m.confirm = ""
+				if action == "session" {
+					return m, m.endSession()
+				}
+				return m, m.endPhase()
+			case "n", "N", "esc":
+				m.confirm = ""
+			}
+			return m, nil
+		}
+		if m.editForm != nil {
+			if msg.String() == "esc" {
+				m.editForm = nil
+				return m, nil
+			}
+			submitted, cmd := m.editForm.Update(msg)
+			if submitted {
+				return m, m.submitEditPrepare()
+			}
+			return m, cmd
+		}
 		if m.noteForm != nil {
 			if msg.String() == "esc" {
 				m.noteForm = nil
@@ -155,10 +182,19 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			case "q":
 				m.clearStatus()
 				return m, tea.Quit
-			case "e":
-				return m, m.endSession()
+			case "x":
+				m.confirm = "phase"
+				return m, nil
+			case "X":
+				m.confirm = "session"
+				return m, nil
 			case "n":
 				m.noteForm = m.newNoteForm()
+				m.editForm = nil
+				return m, nil
+			case "e":
+				m.editForm = m.newEditPrepareForm()
+				m.noteForm = nil
 				return m, nil
 			}
 		case session.PhaseBreak:
@@ -173,10 +209,19 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			case "q":
 				m.clearStatus()
 				return m, tea.Quit
-			case "e":
-				return m, m.endSession()
+			case "x":
+				m.confirm = "phase"
+				return m, nil
+			case "X":
+				m.confirm = "session"
+				return m, nil
 			case "n":
 				m.noteForm = m.newNoteForm()
+				m.editForm = nil
+				return m, nil
+			case "e":
+				m.editForm = m.newEditPrepareForm()
+				m.noteForm = nil
 				return m, nil
 			}
 		case session.PhaseDone:
@@ -198,6 +243,8 @@ func (m *Model) refresh(now time.Time, ring bool) tea.Cmd {
 	if changed {
 		prevPhase := m.phase
 		m.noteForm = nil
+		m.editForm = nil
+		m.confirm = ""
 		keepForm := m.form != nil && prevPhase == session.PhaseBreak &&
 			m.status.Phase == session.PhasePlan && m.status.Cycle == m.cycle+1
 		m.phase = m.status.Phase
@@ -312,6 +359,40 @@ func (m *Model) newNoteForm() *form {
 	return newForm([]fieldSpec{{fieldText, "Note"}})
 }
 
+func (m *Model) newEditPrepareForm() *form {
+	p := m.state.Prepare
+	f := m.prepareForm()
+	for i, v := range []string{p.Goal, p.Why, p.Done, p.Risks, p.Measurable, p.Notes} {
+		if v != "" {
+			f.fields[i].input.SetValue(v)
+		}
+	}
+	return f
+}
+
+func (m *Model) submitEditPrepare() tea.Cmd {
+	at := time.Now()
+	cmd := session.EditPrepare{
+		ID: m.app.ID(),
+		Prepare: session.Prepare{
+			Goal:       m.editForm.text(0),
+			Why:        m.editForm.text(1),
+			Done:       m.editForm.text(2),
+			Risks:      m.editForm.text(3),
+			Measurable: m.editForm.text(4),
+			Notes:      m.editForm.text(5),
+		},
+		At: at,
+	}
+	if err := m.app.Send(cmd); err != nil {
+		m.editForm.errMsg = err.Error()
+		return nil
+	}
+	m.editForm = nil
+	m.state = m.app.State()
+	return m.refresh(at, false)
+}
+
 func (m *Model) submitNote() tea.Cmd {
 	at := time.Now()
 	text := m.noteForm.text(0)
@@ -329,6 +410,16 @@ func (m *Model) submitNote() tea.Cmd {
 	return m.refresh(at, false)
 }
 
+func (m *Model) endPhase() tea.Cmd {
+	at := time.Now()
+	if err := m.app.Send(session.EndPhase{ID: m.app.ID(), Cycle: m.cycle, At: at}); err != nil {
+		m.notice = err.Error()
+		return nil
+	}
+	m.state = m.app.State()
+	return m.refresh(at, false)
+}
+
 func (m *Model) endSession() tea.Cmd {
 	at := time.Now()
 	if err := m.app.Send(session.EndSession{ID: m.app.ID(), At: at}); err != nil {
@@ -342,14 +433,7 @@ func (m *Model) endSession() tea.Cmd {
 func (m *Model) formFor(phase session.Phase) *form {
 	switch phase {
 	case session.PhasePrepare:
-		return newForm([]fieldSpec{
-			{fieldText, "What am I trying to accomplish?"},
-			{fieldText, "Why is this important and valuable?"},
-			{fieldText, "How will I know this is complete?"},
-			{fieldText, "Any risks / hazards? Potential distractions, procrastination, etc."},
-			{fieldText, "Is this concrete / measurable or subjective / ambiguous?"},
-			{fieldText, "Anything else noteworthy?"},
-		})
+		return m.prepareForm()
 	case session.PhasePlan:
 		return m.planForm()
 	case session.PhaseBreak:
@@ -376,6 +460,17 @@ func (m *Model) formFor(phase session.Phase) *form {
 		})
 	}
 	return nil
+}
+
+func (m *Model) prepareForm() *form {
+	return newForm([]fieldSpec{
+		{fieldText, "What am I trying to accomplish?"},
+		{fieldText, "Why is this important and valuable?"},
+		{fieldText, "How will I know this is complete?"},
+		{fieldText, "Any risks / hazards? Potential distractions, procrastination, etc."},
+		{fieldText, "Is this concrete / measurable or subjective / ambiguous?"},
+		{fieldText, "Anything else noteworthy?"},
+	})
 }
 
 func (m *Model) planForm() *form {
@@ -428,12 +523,18 @@ func (m *Model) View() string {
 		b.WriteString(m.goalBox())
 		b.WriteString(m.currentPlanBox())
 		b.WriteString(m.notesBox(st.Cycle))
-		if m.noteForm != nil {
+		if m.confirm != "" {
+			b.WriteString(m.confirmBox())
+		} else if m.editForm != nil {
+			b.WriteString(sectionStyle.Render("EDIT SETUP") + "\n\n")
+			b.WriteString(m.editForm.View())
+			b.WriteString(helpStyle.Render("tab/enter: next · shift+tab: back · enter on last field: save · esc: cancel · ctrl+c: quit"))
+		} else if m.noteForm != nil {
 			b.WriteString(sectionStyle.Render(fmt.Sprintf("ADD NOTE — CYCLE %d", st.Cycle)) + "\n\n")
 			b.WriteString(m.noteForm.View())
 			b.WriteString(helpStyle.Render("enter: save note · esc: cancel · ctrl+c: quit"))
 		} else {
-			b.WriteString(helpStyle.Render("q: quit (resume later) · e: end session · n: add note · ctrl+c: quit"))
+			b.WriteString(helpStyle.Render("q: quit (resume later) · x: end phase · X: end session · n: add note · e: edit setup · ctrl+c: quit"))
 		}
 	case session.PhaseReview:
 		b.WriteString(m.goalBox())
@@ -451,13 +552,19 @@ func (m *Model) View() string {
 			b.WriteString(sectionStyle.Render(fmt.Sprintf("PLAN — CYCLE %d", st.Cycle+1)) + "\n\n")
 			b.WriteString(m.form.View())
 			b.WriteString(helpStyle.Render("tab/enter: next · shift+tab: back · enter on last field: save plan · ctrl+c: quit"))
+		} else if m.confirm != "" {
+			b.WriteString(m.confirmBox())
+		} else if m.editForm != nil {
+			b.WriteString(sectionStyle.Render("EDIT SETUP") + "\n\n")
+			b.WriteString(m.editForm.View())
+			b.WriteString(helpStyle.Render("tab/enter: next · shift+tab: back · enter on last field: save · esc: cancel · ctrl+c: quit"))
 		} else if m.noteForm != nil {
 			b.WriteString(sectionStyle.Render(fmt.Sprintf("ADD NOTE — CYCLE %d", st.Cycle)) + "\n\n")
 			b.WriteString(m.noteForm.View())
 			b.WriteString(helpStyle.Render("enter: save note · esc: cancel · ctrl+c: quit"))
 		} else {
 			b.WriteString(faintStyle.Render(fmt.Sprintf("Up next: work cycle %d", st.Cycle+1)) + "\n\n")
-			b.WriteString(helpStyle.Render("q: quit (resume later) · e: end session · n: add note · ctrl+c: quit"))
+			b.WriteString(helpStyle.Render("q: quit (resume later) · x: end phase · X: end session · n: add note · e: edit setup · ctrl+c: quit"))
 		}
 	case session.PhaseDebrief:
 		b.WriteString(m.sessionNotesBox())
@@ -513,6 +620,24 @@ func (m *Model) currentPlanBox() string {
 		b.WriteString(valueStyle.Render("  Hazards: ") + cyc.Plan.Hazards + "\n")
 	}
 	b.WriteString(valueStyle.Render(fmt.Sprintf("  Energy %d · Morale %d", cyc.Plan.Energy, cyc.Plan.Morale)) + "\n\n")
+	return b.String()
+}
+
+func (m *Model) confirmBox() string {
+	var b strings.Builder
+	if m.confirm == "session" {
+		b.WriteString(sectionStyle.Render("END SESSION?") + "\n\n")
+		b.WriteString("  End this work session and go to debrief?\n\n")
+		b.WriteString(helpStyle.Render("y/enter: end session · n/esc: cancel"))
+		return b.String()
+	}
+	b.WriteString(sectionStyle.Render("END PHASE?") + "\n\n")
+	if m.phase == session.PhaseBreak {
+		b.WriteString("  End this break early?\n\n")
+	} else {
+		b.WriteString("  End this work phase early and go to review?\n\n")
+	}
+	b.WriteString(helpStyle.Render("y/enter: end phase · n/esc: cancel"))
 	return b.String()
 }
 

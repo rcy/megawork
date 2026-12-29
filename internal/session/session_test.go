@@ -279,3 +279,79 @@ func TestReplayNotes(t *testing.T) {
 		t.Fatalf("replayed notes = %+v", st.Cycles[0].Notes)
 	}
 }
+
+func TestEditPrepare(t *testing.T) {
+	t0 := time.Date(2026, 1, 2, 9, 0, 0, 0, time.UTC)
+	s := New(testID)
+	if _, err := s.HandleCommand(EditPrepare{ID: testID, Prepare: Prepare{Goal: "x"}, At: t0}); !errors.Is(err, ErrNotPrepared) {
+		t.Fatalf("err before prepare = %v, want ErrNotPrepared", err)
+	}
+	apply(t, s, PrepareSession{ID: testID, Prepare: Prepare{Goal: "old"}, At: t0})
+	if _, err := s.HandleCommand(EditPrepare{ID: testID, Prepare: Prepare{Goal: " "}, At: t0}); err == nil {
+		t.Fatal("expected error for empty goal")
+	}
+	apply(t, s, EditPrepare{ID: testID, Prepare: Prepare{Goal: "new", Why: "why"}, At: t0.Add(time.Minute)})
+	if got := s.State().Prepare; got.Goal != "new" || got.Why != "why" {
+		t.Fatalf("prepare = %+v", got)
+	}
+	if got := s.State().StatusAt(t0.Add(time.Minute)).Phase; got != PhasePlan {
+		t.Fatalf("phase = %v, want plan (edit must not move timers)", got)
+	}
+	apply(t, s, EndSession{ID: testID, At: t0.Add(2 * time.Minute)})
+	if _, err := s.HandleCommand(EditPrepare{ID: testID, Prepare: Prepare{Goal: "late"}, At: t0.Add(2 * time.Minute)}); !errors.Is(err, ErrSessionEnded) {
+		t.Fatalf("err after end = %v, want ErrSessionEnded", err)
+	}
+}
+
+func TestEndPhaseEarly(t *testing.T) {
+	t0 := time.Date(2026, 1, 2, 9, 0, 0, 0, time.UTC)
+	s := prepared(t, t0)
+	if _, err := s.HandleCommand(EndPhase{ID: testID, Cycle: 1, At: t0}); err == nil {
+		t.Fatal("expected error ending phase while waiting to plan")
+	}
+	planAt := t0.Add(time.Minute)
+	apply(t, s, PlanCycle{ID: testID, Cycle: 1, Plan: Plan{Target: "x", Energy: 5, Morale: 5}, At: planAt})
+
+	// Ending work early moves straight to review.
+	endWork := planAt.Add(5 * time.Minute)
+	apply(t, s, EndPhase{ID: testID, Cycle: 1, At: endWork})
+	if got := s.State().StatusAt(endWork).Phase; got != PhaseReview {
+		t.Fatalf("phase right after early work end = %v, want review", got)
+	}
+	if got := s.State().StatusAt(endWork.Add(time.Minute)).Phase; got != PhaseReview {
+		t.Fatalf("phase later = %v, want review", got)
+	}
+
+	// Review, then plan next cycle during break and end that break early.
+	reviewAt := endWork.Add(time.Minute)
+	apply(t, s, RecordReview{ID: testID, Cycle: 1, Review: Review{Energy: 5, Morale: 5}, At: reviewAt})
+	plan2At := reviewAt.Add(time.Minute)
+	apply(t, s, PlanCycle{ID: testID, Cycle: 2, Plan: Plan{Target: "y", Energy: 5, Morale: 5}, At: plan2At})
+	endBreak := reviewAt.Add(2 * time.Minute)
+	apply(t, s, EndPhase{ID: testID, Cycle: 1, At: endBreak})
+	status := s.State().StatusAt(endBreak)
+	if status.Phase != PhaseWork || status.Cycle != 2 {
+		t.Fatalf("after early break end = %+v, want work cycle 2", status)
+	}
+	if want := endBreak.Add(DefaultWorkDuration); !status.PhaseEndsAt.Equal(want) {
+		t.Fatalf("cycle 2 work ends at %v, want %v", status.PhaseEndsAt, want)
+	}
+
+	// Ending break early with no next plan lands in plan for the next cycle.
+	apply(t, s, EndPhase{ID: testID, Cycle: 2, At: endBreak.Add(time.Minute)})
+	status = s.State().StatusAt(endBreak.Add(time.Minute))
+	if status.Phase != PhaseReview || status.Cycle != 2 {
+		t.Fatalf("after early cycle 2 work end = %+v, want review cycle 2", status)
+	}
+	review2At := endBreak.Add(2 * time.Minute)
+	apply(t, s, RecordReview{ID: testID, Cycle: 2, Review: Review{Energy: 5, Morale: 5}, At: review2At})
+	apply(t, s, EndPhase{ID: testID, Cycle: 2, At: review2At.Add(time.Minute)})
+	if got := s.State().StatusAt(review2At.Add(time.Minute)); got.Phase != PhasePlan || got.Cycle != 3 {
+		t.Fatalf("after early break end without plan = %+v, want plan cycle 3", got)
+	}
+
+	// No timer phase to end once in plan.
+	if _, err := s.HandleCommand(EndPhase{ID: testID, Cycle: 3, At: review2At.Add(2 * time.Minute)}); err == nil {
+		t.Fatal("expected error ending phase while in plan")
+	}
+}

@@ -24,6 +24,12 @@ func TestResumeAndNewSession(t *testing.T) {
 	if err := a.Send(session.RecordNote{ID: a.ID(), Cycle: 1, Text: "note", At: now.Add(2 * time.Minute)}); err != nil {
 		t.Fatal(err)
 	}
+	if err := a.Send(session.EditPrepare{ID: a.ID(), Prepare: session.Prepare{Goal: "g2"}, At: now.Add(3 * time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Send(session.EndPhase{ID: a.ID(), Cycle: 1, At: now.Add(4 * time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
 	id := a.ID()
 	if err := a.Close(); err != nil {
 		t.Fatal(err)
@@ -37,11 +43,14 @@ func TestResumeAndNewSession(t *testing.T) {
 	if b.ID() != id {
 		t.Fatalf("resumed id = %v, want %v", b.ID(), id)
 	}
-	if len(b.State().Cycles) != 1 || b.State().Prepare.Goal != "g" {
+	if len(b.State().Cycles) != 1 || b.State().Prepare.Goal != "g2" {
 		t.Fatalf("resumed state = %+v", b.State())
 	}
 	if notes := b.State().Cycles[0].Notes; len(notes) != 1 || notes[0].Text != "note" {
 		t.Fatalf("resumed notes = %+v", notes)
+	}
+	if b.State().Cycles[0].WorkEndedAt.IsZero() {
+		t.Fatal("resumed state missing early work end")
 	}
 	if b.WorkDuration != session.DefaultWorkDuration {
 		t.Fatalf("resumed work duration = %v, want stored default", b.WorkDuration)

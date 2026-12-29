@@ -156,8 +156,12 @@ func TestFullCycleFlow(t *testing.T) {
 	}
 	view()
 
-	// End session with 'e' during work
-	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
+	// End session with 'X' during work (requires confirmation)
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'X'}})
+	if m.phase != session.PhaseWork || m.confirm != "session" {
+		t.Fatalf("after X: phase=%v confirm=%q, want work with session confirmation", m.phase, m.confirm)
+	}
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
 	if m.phase != session.PhaseDebrief {
 		t.Fatalf("after end: phase=%v", m.phase)
 	}
@@ -343,7 +347,8 @@ func TestStatusAndTitleOSC7501(t *testing.T) {
 	}
 
 	// Ending session -> debrief needs input -> blocked.
-	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'X'}})
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
 	want += oscStatus("blocked", "debrief") + oscTitle("debrief")
 	if got := out.String(); got != want {
 		t.Fatalf("after end = %q, want %q", got, want)
@@ -447,7 +452,8 @@ func TestNotesDuringWorkAndLater(t *testing.T) {
 	}
 
 	// End session -> debrief lists all notes.
-	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'X'}})
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
 	if m.phase != session.PhaseDebrief {
 		t.Fatalf("phase = %v, want debrief", m.phase)
 	}
@@ -463,5 +469,130 @@ func TestNotesDuringWorkAndLater(t *testing.T) {
 	}
 	if v := m.View(); !strings.Contains(v, "first note") {
 		t.Fatalf("summary view missing note:\n%s", v)
+	}
+}
+
+func TestEditPrepareDuringWork(t *testing.T) {
+	work := 10 * time.Minute
+	a, err := app.Open(t.TempDir(), work, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+
+	m := New(a)
+	m.bell = func(string) {}
+	m.statusOut = io.Discard
+	m.form.fields[0].input.SetValue("old goal")
+	m.submit()
+	m.form.fields[0].input.SetValue("target")
+	m.form.fields[3].input.SetValue("5")
+	m.form.fields[4].input.SetValue("5")
+	m.submit()
+	if m.phase != session.PhaseWork {
+		t.Fatalf("phase = %v, want work", m.phase)
+	}
+
+	// e opens the setup edit form instead of ending the session.
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
+	if m.editForm == nil {
+		t.Fatal("expected edit form after pressing e")
+	}
+	if m.phase != session.PhaseWork {
+		t.Fatalf("phase after e = %v, want still work", m.phase)
+	}
+	if got := m.editForm.fields[0].input.Value(); got != "old goal" {
+		t.Fatalf("prefilled goal = %q, want old goal", got)
+	}
+	// Esc cancels.
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if m.editForm != nil {
+		t.Fatal("expected esc to cancel edit form")
+	}
+
+	// Edit and save.
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
+	m.editForm.fields[0].input.SetValue("")
+	m.submitEditPrepare()
+	if m.editForm == nil || m.editForm.errMsg == "" {
+		t.Fatal("expected empty goal to be rejected")
+	}
+	m.editForm.fields[0].input.SetValue("new goal")
+	m.editForm.fields[1].input.SetValue("new why")
+	m.submitEditPrepare()
+	if m.editForm != nil {
+		t.Fatal("expected edit form to close after save")
+	}
+	if m.state.Prepare.Goal != "new goal" || m.state.Prepare.Why != "new why" {
+		t.Fatalf("prepare = %+v", m.state.Prepare)
+	}
+	if m.phase != session.PhaseWork {
+		t.Fatalf("phase = %v, want work", m.phase)
+	}
+	if v := m.View(); !strings.Contains(v, "new goal") {
+		t.Fatalf("view missing edited goal:\n%s", v)
+	}
+
+	// X asks for confirmation; n cancels, y ends the whole session.
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'X'}})
+	if m.confirm != "session" || m.phase != session.PhaseWork {
+		t.Fatalf("after X: confirm=%q phase=%v, want session confirmation in work", m.confirm, m.phase)
+	}
+	if v := m.View(); !strings.Contains(v, "END SESSION?") {
+		t.Fatalf("view missing confirmation prompt:\n%s", v)
+	}
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}})
+	if m.confirm != "" || m.phase != session.PhaseWork {
+		t.Fatalf("after n: confirm=%q phase=%v, want work without confirmation", m.confirm, m.phase)
+	}
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'X'}})
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+	if m.phase != session.PhaseDebrief {
+		t.Fatalf("phase after x = %v, want debrief", m.phase)
+	}
+}
+
+func TestEndPhaseKey(t *testing.T) {
+	work := 10 * time.Minute
+	a, err := app.Open(t.TempDir(), work, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+
+	m := New(a)
+	m.bell = func(string) {}
+	m.statusOut = io.Discard
+	m.form.fields[0].input.SetValue("goal")
+	m.submit()
+	m.form.fields[0].input.SetValue("target")
+	m.form.fields[3].input.SetValue("5")
+	m.form.fields[4].input.SetValue("5")
+	m.submit()
+	if m.phase != session.PhaseWork {
+		t.Fatalf("phase = %v, want work", m.phase)
+	}
+
+	// x asks to end the current phase; n cancels.
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
+	if m.confirm != "phase" || m.phase != session.PhaseWork {
+		t.Fatalf("after x: confirm=%q phase=%v", m.confirm, m.phase)
+	}
+	if v := m.View(); !strings.Contains(v, "END PHASE?") {
+		t.Fatalf("view missing END PHASE prompt:\n%s", v)
+	}
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}})
+	if m.confirm != "" || m.phase != session.PhaseWork {
+		t.Fatalf("after n: confirm=%q phase=%v", m.confirm, m.phase)
+	}
+
+	// x then y ends work early and moves to review.
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+	if m.phase != session.PhaseReview || m.cycle != 1 {
+		t.Fatalf("after ending work phase: phase=%v cycle=%d, want review cycle 1", m.phase, m.cycle)
+	}
+	if len(m.state.Cycles) != 1 || m.state.Cycles[0].WorkEndedAt.IsZero() {
+		t.Fatalf("state did not record early work end: %+v", m.state.Cycles)
 	}
 }

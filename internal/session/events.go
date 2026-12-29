@@ -80,6 +80,16 @@ type NoteRecorded struct {
 	At    time.Time
 }
 
+type PrepareEdited struct {
+	Prepare Prepare
+	At      time.Time
+}
+
+type PhaseEnded struct {
+	Cycle int // 1-based cycle whose current phase ended early
+	At    time.Time
+}
+
 type SessionEnded struct {
 	At time.Time
 }
@@ -125,6 +135,22 @@ type RecordNote struct {
 }
 
 func (c RecordNote) AggregateID() uuid.UUID { return c.ID }
+
+type EditPrepare struct {
+	ID      uuid.UUID
+	Prepare Prepare
+	At      time.Time
+}
+
+func (c EditPrepare) AggregateID() uuid.UUID { return c.ID }
+
+type EndPhase struct {
+	ID    uuid.UUID
+	Cycle int
+	At    time.Time
+}
+
+func (c EndPhase) AggregateID() uuid.UUID { return c.ID }
 
 type EndSession struct {
 	ID uuid.UUID

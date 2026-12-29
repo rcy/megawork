@@ -41,11 +41,13 @@ func (p Phase) String() string {
 
 // Cycle is one work cycle's plan plus (once recorded) its review.
 type Cycle struct {
-	Plan       Plan
-	PlannedAt  time.Time
-	Notes      []Note
-	Review     *Review
-	ReviewedAt time.Time
+	Plan         Plan
+	PlannedAt    time.Time
+	Notes        []Note
+	WorkEndedAt  time.Time // set when work was ended early
+	Review       *Review
+	ReviewedAt   time.Time
+	BreakEndedAt time.Time // set when the break after this cycle was ended early
 }
 
 // State is the session projection rebuilt from the event stream.
@@ -73,6 +75,18 @@ func (s *State) Apply(evt evoke.Event) error {
 		s.PreparedAt = e.At
 		s.WorkDuration = e.WorkDuration
 		s.BreakDuration = e.BreakDuration
+	case PrepareEdited:
+		s.Prepare = e.Prepare
+	case PhaseEnded:
+		i := e.Cycle - 1
+		if i < 0 || i >= len(s.Cycles) {
+			return errors.New("phase end for unknown cycle")
+		}
+		if s.Cycles[i].Review == nil {
+			s.Cycles[i].WorkEndedAt = e.At
+		} else {
+			s.Cycles[i].BreakEndedAt = e.At
+		}
 	case CyclePlanned:
 		s.Cycles = append(s.Cycles, Cycle{Plan: e.Plan, PlannedAt: e.At})
 	case NoteRecorded:
@@ -109,6 +123,15 @@ func Replay(recs []evoke.RecordedEvent) (State, error) {
 		}
 	}
 	return st, nil
+}
+
+// breakEndAt returns when the break after cyc ends, accounting for BreakEndedAt.
+func breakEndAt(cyc Cycle, breakDuration time.Duration) time.Time {
+	end := cyc.ReviewedAt.Add(breakDuration)
+	if !cyc.BreakEndedAt.IsZero() && cyc.BreakEndedAt.Before(end) {
+		end = cyc.BreakEndedAt
+	}
+	return end
 }
 
 // Status is the time-dependent view of the session at a given instant.
@@ -149,7 +172,7 @@ func (s State) StatusAt(now time.Time) Status {
 		// that break has run out.
 		var breakEnd time.Time
 		if n >= 2 {
-			breakEnd = s.Cycles[n-2].ReviewedAt.Add(s.BreakDuration)
+			breakEnd = breakEndAt(s.Cycles[n-2], s.BreakDuration)
 			if now.Before(breakEnd) {
 				st.Phase = PhaseBreak
 				st.Cycle = n - 1
@@ -162,6 +185,9 @@ func (s State) StatusAt(now time.Time) Status {
 			start = breakEnd
 		}
 		end := start.Add(s.WorkDuration)
+		if !last.WorkEndedAt.IsZero() && last.WorkEndedAt.Before(end) {
+			end = last.WorkEndedAt
+		}
 		if now.Before(end) {
 			st.Phase = PhaseWork
 			st.Cycle = n
@@ -173,7 +199,7 @@ func (s State) StatusAt(now time.Time) Status {
 		return st
 	}
 
-	breakEnd := last.ReviewedAt.Add(s.BreakDuration)
+	breakEnd := breakEndAt(last, s.BreakDuration)
 	if now.Before(breakEnd) {
 		st.Phase = PhaseBreak
 		st.Cycle = n

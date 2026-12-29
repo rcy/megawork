@@ -64,6 +64,21 @@ func (s *Session) HandleCommand(cmd evoke.Command) ([]evoke.Event, error) {
 			At:            atOrNow(c.At),
 		}}, nil
 
+	case EditPrepare:
+		if !st.Prepared {
+			return nil, ErrNotPrepared
+		}
+		if st.Ended {
+			return nil, ErrSessionEnded
+		}
+		if strings.TrimSpace(c.Prepare.Goal) == "" {
+			return nil, errors.New("session goal is required")
+		}
+		return []evoke.Event{PrepareEdited{
+			Prepare: c.Prepare,
+			At:      atOrNow(c.At),
+		}}, nil
+
 	case PlanCycle:
 		if !st.Prepared {
 			return nil, ErrNotPrepared
@@ -139,6 +154,25 @@ func (s *Session) HandleCommand(cmd evoke.Command) ([]evoke.Event, error) {
 			Text:  c.Text,
 			At:    atOrNow(c.At),
 		}}, nil
+
+	case EndPhase:
+		if !st.Prepared {
+			return nil, ErrNotPrepared
+		}
+		if st.Ended {
+			return nil, ErrSessionEnded
+		}
+		at := atOrNow(c.At)
+		status := st.StatusAt(at)
+		switch status.Phase {
+		case PhaseWork, PhaseBreak:
+			if c.Cycle != status.Cycle {
+				return nil, fmt.Errorf("cannot end phase of cycle %d: currently cycle %d", c.Cycle, status.Cycle)
+			}
+			return []evoke.Event{PhaseEnded{Cycle: status.Cycle, At: at}}, nil
+		default:
+			return nil, errors.New("no running work or break phase to end")
+		}
 
 	case EndSession:
 		if !st.Prepared {
