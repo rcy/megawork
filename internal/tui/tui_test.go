@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"bytes"
 	"testing"
 	"time"
 
@@ -244,5 +245,115 @@ func TestResumeMidWork(t *testing.T) {
 	m2.bell = func(string) {}
 	if m2.phase != session.PhaseReview || m2.cycle != 1 {
 		t.Fatalf("resumed phase=%v cycle=%d, want review cycle 1", m2.phase, m2.cycle)
+	}
+}
+
+func TestOSCFormat(t *testing.T) {
+	if got, want := oscStatus("working", "24m left"), "\x1b]7501;state=working:app=megawork:msg=MjRtIGxlZnQ=\x1b\\"; got != want {
+		t.Fatalf("oscStatus = %q, want %q", got, want)
+	}
+	if got, want := oscTitle("mw 24m"), "\x1b]0;mw 24m\x07"; got != want {
+		t.Fatalf("oscTitle = %q, want %q", got, want)
+	}
+	if got := oscTitle("a\x1b]0;b\nc"); got != "\x1b]0;a]0;bc\x07" {
+		t.Fatalf("oscTitle sanitization = %q", got)
+	}
+	if got := minutesLeft(30 * time.Minute); got != "30m" {
+		t.Fatalf("minutesLeft(30m) = %q", got)
+	}
+	if got := minutesLeft(29*time.Minute + time.Second); got != "30m" {
+		t.Fatalf("minutesLeft(29m1s) = %q", got)
+	}
+	if got := minutesLeft(-time.Second); got != "0m" {
+		t.Fatalf("minutesLeft(-1s) = %q", got)
+	}
+}
+
+func TestStatusAndTitleOSC7501(t *testing.T) {
+	work := 30 * time.Minute
+	brk := 10 * time.Minute
+	a, err := app.Open(t.TempDir(), work, brk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+
+	m := New(a)
+	m.bell = func(string) {}
+	var out bytes.Buffer
+	m.statusOut = &out
+	m.Init()
+	want := oscStatus("blocked", "prepare") + oscTitle("mw prepare")
+	if got := out.String(); got != want {
+		t.Fatalf("initial status = %q, want %q", got, want)
+	}
+
+	// Prepare -> plan: still blocked but message changes.
+	m.form.fields[0].input.SetValue("goal")
+	m.submit()
+	want += oscStatus("blocked", "plan cycle 1") + oscTitle("mw plan")
+	if got := out.String(); got != want {
+		t.Fatalf("after prepare = %q, want %q", got, want)
+	}
+
+	// Plan -> work: working with minutes remaining in status message and title.
+	m.form.fields[0].input.SetValue("target")
+	m.form.fields[3].input.SetValue("5")
+	m.form.fields[4].input.SetValue("5")
+	m.submit()
+	want += oscStatus("working", "30m left") + oscTitle("mw 30m")
+	if got := out.String(); got != want {
+		t.Fatalf("after plan = %q, want %q", got, want)
+	}
+
+	// A tick that crosses a minute boundary updates both message and title.
+	m.refresh(m.now.Add(time.Minute), false)
+	want += oscStatus("working", "29m left") + oscTitle("mw 29m")
+	if got := out.String(); got != want {
+		t.Fatalf("after one minute = %q, want %q", got, want)
+	}
+
+	// Work timer ends -> review requires input -> blocked.
+	m.refresh(m.now.Add(work), false)
+	want += oscStatus("blocked", "review cycle 1") + oscTitle("mw review")
+	if got := out.String(); got != want {
+		t.Fatalf("after work expiry = %q, want %q", got, want)
+	}
+
+	// Review -> break with next plan form is still blocked.
+	m.form.fields[0].checked = true
+	m.form.fields[4].input.SetValue("5")
+	m.form.fields[5].input.SetValue("5")
+	m.submit()
+	want += oscStatus("blocked", "plan next cycle") + oscTitle("mw plan")
+	if got := out.String(); got != want {
+		t.Fatalf("after review = %q, want %q", got, want)
+	}
+
+	// Planning next cycle during break leaves the timer running -> working.
+	m.form.fields[0].input.SetValue("next")
+	m.form.fields[3].input.SetValue("5")
+	m.form.fields[4].input.SetValue("5")
+	m.submit()
+	want += oscStatus("working", "break 10m left") + oscTitle("mw break 10m")
+	if got := out.String(); got != want {
+		t.Fatalf("after plan during break = %q, want %q", got, want)
+	}
+
+	// Ending session -> debrief needs input -> blocked.
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
+	want += oscStatus("blocked", "debrief") + oscTitle("mw debrief")
+	if got := out.String(); got != want {
+		t.Fatalf("after end = %q, want %q", got, want)
+	}
+
+	// Debrief -> done, then quit clears status and title.
+	m.form.fields[0].input.SetValue("done")
+	m.submit()
+	want += oscStatus("done", "session complete") + oscTitle("mw done")
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'q'}})
+	want += oscClear() + oscTitle("")
+	if got := out.String(); got != want {
+		t.Fatalf("after debrief/quit = %q, want %q", got, want)
 	}
 }

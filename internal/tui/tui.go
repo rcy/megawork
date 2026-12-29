@@ -2,7 +2,9 @@ package tui
 
 import (
 	"fmt"
+	"io"
 	"math"
+	"os"
 	"strings"
 	"time"
 
@@ -33,6 +35,10 @@ type Model struct {
 	width, height int
 	notice        string
 	bell          func(string)
+
+	statusOut      io.Writer
+	reportedStatus string
+	reportedTitle  string
 }
 
 func New(a *app.App) *Model {
@@ -43,6 +49,7 @@ func New(a *app.App) *Model {
 		bell: func(sound string) {
 			_ = bell.Play(sound)
 		},
+		statusOut: os.Stdout,
 	}
 	m.status = m.state.StatusAt(m.now)
 	m.phase = m.status.Phase
@@ -52,7 +59,63 @@ func New(a *app.App) *Model {
 }
 
 func (m *Model) Init() tea.Cmd {
+	m.reportStatus()
 	return tick()
+}
+
+// statusSnapshot maps the current phase to a herdr program status, status
+// message, and terminal title. Work/break timers include minutes remaining.
+func (m *Model) statusSnapshot() (state, msg, title string) {
+	timer := func() string {
+		return minutesLeft(m.status.PhaseEndsAt.Sub(m.now))
+	}
+	switch m.phase {
+	case session.PhaseWork:
+		left := timer()
+		return "working", left + " left", "mw " + left
+	case session.PhasePrepare:
+		return "blocked", "prepare", "mw prepare"
+	case session.PhasePlan:
+		return "blocked", fmt.Sprintf("plan cycle %d", m.cycle), "mw plan"
+	case session.PhaseReview:
+		return "blocked", fmt.Sprintf("review cycle %d", m.cycle), "mw review"
+	case session.PhaseDebrief:
+		return "blocked", "debrief", "mw debrief"
+	case session.PhaseBreak:
+		if m.form != nil {
+			return "blocked", "plan next cycle", "mw plan"
+		}
+		left := timer()
+		return "working", "break " + left + " left", "mw break " + left
+	case session.PhaseDone:
+		return "done", "session complete", "mw done"
+	}
+	return "idle", "", "mw"
+}
+
+func (m *Model) reportStatus() {
+	if m.statusOut == nil {
+		return
+	}
+	st, msg, title := m.statusSnapshot()
+	key := st + "\x00" + msg
+	if key != m.reportedStatus {
+		m.reportedStatus = key
+		fmt.Fprint(m.statusOut, oscStatus(st, msg))
+	}
+	if title != m.reportedTitle {
+		m.reportedTitle = title
+		fmt.Fprint(m.statusOut, oscTitle(title))
+	}
+}
+
+func (m *Model) clearStatus() {
+	if m.statusOut == nil || m.reportedStatus == "" {
+		return
+	}
+	m.reportedStatus = ""
+	m.reportedTitle = ""
+	fmt.Fprint(m.statusOut, oscClear(), oscTitle(""))
 }
 
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -65,6 +128,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case tea.KeyMsg:
 		if msg.String() == "ctrl+c" {
+			m.clearStatus()
 			return m, tea.Quit
 		}
 		switch m.phase {
@@ -77,6 +141,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case session.PhaseWork:
 			switch msg.String() {
 			case "q":
+				m.clearStatus()
 				return m, tea.Quit
 			case "e":
 				return m, m.endSession()
@@ -91,12 +156,14 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			switch msg.String() {
 			case "q":
+				m.clearStatus()
 				return m, tea.Quit
 			case "e":
 				return m, m.endSession()
 			}
 		case session.PhaseDone:
 			if msg.String() == "q" || msg.String() == "enter" {
+				m.clearStatus()
 				return m, tea.Quit
 			}
 		}
@@ -126,6 +193,7 @@ func (m *Model) refresh(now time.Time, ring bool) tea.Cmd {
 	if m.phase == session.PhaseBreak && m.form != nil && len(m.state.Cycles) > m.cycle {
 		m.form = nil
 	}
+	m.reportStatus()
 	return nil
 }
 

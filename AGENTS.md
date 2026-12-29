@@ -43,4 +43,5 @@ Phases: `prepare → plan → work → review → (break with next cycle's plan)
 - In work/break timer screens `q` quits (state persists; relaunch resumes), `e` sends `EndSession`. In forms only `ctrl+c` quits so `q` can be typed.
 - After all fields are edited, `Model.submit` sends the command via `app.Send` and calls `refresh(at, false)`.
 - Key bindings and prompts are duplicated in `View()` help lines; keep them in sync with `Update`.
+- `internal/tui/osc.go` emits herdr program status via OSC 7501 (`working` during work/timer phases, `blocked` when a form awaits input, `done` when complete, `clear` on quit) plus an OSC 0 terminal title (`mw 24m`, `mw break 9m`, `mw review`, ...). Herdr's shipped sidebar shows the terminal title (for unnamed tabs), not the 7501 `msg` field, so both the rounded-up minutes-left `msg` (base64) and title are emitted. `Model.reportStatus` is called from `Init`/`refresh` and only writes when status/message or title changes; keep `statusSnapshot`/`refresh` in sync when adding phases.
 - `go.mod` currently targets Go 1.24.2 (bubbletea/evoke requirement); local toolchain auto-upgrades if needed.
