@@ -11,7 +11,7 @@ var startCmd = &cobra.Command{
 	Use:   "start",
 	Short: "Start a work session",
 	RunE: func(cmd *cobra.Command, args []string) error {
-		session, err := cycles.LoadSession(defaultSessionFilename)
+		session, err := cycles.LoadSession()
 		if err != nil {
 			return err
 		}

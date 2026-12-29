@@ -1,6 +1,9 @@
 package cmd
 
 import (
+	"errors"
+	"fmt"
+	"log"
 	"megawork/cycles"
 	"os"
 
@@ -10,14 +13,18 @@ import (
 var showCmd = &cobra.Command{
 	Use:   "show",
 	Short: "Show the current work session",
-	RunE: func(cmd *cobra.Command, args []string) error {
-		session, err := cycles.LoadSession(defaultSessionFilename)
+	Run: func(cmd *cobra.Command, args []string) {
+		session, err := cycles.LoadSession()
 		if err != nil {
-			return err
+			if errors.Is(err, cycles.ErrNoSessions) {
+				fmt.Fprintln(os.Stderr, "no initialized session")
+				return
+			}
+			log.Fatal(err)
 		}
 		err = session.Print(os.Stdout)
 		if err != nil {
-			return err
+			log.Fatal(err)
 		}
 
 		// switch session.State() {
@@ -36,7 +43,6 @@ var showCmd = &cobra.Command{
 		// default:
 		// 	return fmt.Errorf("unhandled state: %s", session.State())
 		// }
-		return nil
 	},
 }
 

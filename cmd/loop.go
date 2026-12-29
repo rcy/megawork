@@ -11,7 +11,7 @@ var loopCmd = &cobra.Command{
 	Use:   "loop",
 	Short: "Run interactive loop",
 	RunE: func(cmd *cobra.Command, args []string) error {
-		session, err := cycles.LoadSession(defaultSessionFilename)
+		session, err := cycles.LoadSession()
 		if err != nil {
 			return err
 		}

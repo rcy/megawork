@@ -21,17 +21,18 @@ var initCmd = &cobra.Command{
 		if dur < minDuration {
 			return fmt.Errorf("duration must be at least %s", minDuration)
 		}
-		_, err = cycles.NewSession(dur, defaultSessionFilename)
+
+		session, err := cycles.NewSession(dur)
 		if err != nil {
 			return err
 		}
-		fmt.Printf("created new %s session\n", dur)
+		fmt.Printf("created new %s session (%s)\n", dur, session.Filename())
 		return nil
 	},
 }
 
 func init() {
 	rootCmd.AddCommand(initCmd)
-	initCmd.Flags().StringP("duration", "d", "", "time to work (eg 2h, 90m)")
-	initCmd.MarkFlagRequired("duration")
+	initCmd.Flags().StringP("duration", "d", "3h50m", "time to work (eg 2h, 90m)")
+	//initCmd.MarkFlagRequired("duration")
 }

@@ -10,9 +10,6 @@ import (
 
 var cfgFile string
 
-// FIXME: move to viper configuration
-const defaultSessionFilename = "session.json"
-
 // rootCmd represents the base command when called without any subcommands
 var rootCmd = &cobra.Command{
 	Use:   "megawork",
@@ -45,6 +42,10 @@ func init() {
 	// will be global for your application.
 
 	rootCmd.PersistentFlags().StringVar(&cfgFile, "config", "", "config file (default is $HOME/.megawork.yaml)")
+
+	rootCmd.PersistentFlags().String("datadir", "/tmp/megawork", "directory to store data files")
+	viper.BindPFlag("datadir", rootCmd.PersistentFlags().Lookup("datadir"))
+	viper.SetDefault("datadir", "/tmp/megawork")
 
 	rootCmd.CompletionOptions.HiddenDefaultCmd = true
 

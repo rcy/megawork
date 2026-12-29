@@ -5,9 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"log/slog"
 	"os"
 	"time"
+
+	"github.com/spf13/viper"
 )
 
 type sessionState string
@@ -189,8 +192,19 @@ func (s *Session) Write(w io.Writer) error {
 	return enc.Encode(s)
 }
 
-func LoadSession(filename string) (*Session, error) {
-	session := Session{}
+var ErrNoSessions = errors.New("no sessions found")
+
+func LoadSession() (*Session, error) {
+	// open the most recent session file
+	files, err := os.ReadDir(sessionDir())
+	if err != nil {
+		return nil, err
+	}
+	if len(files) == 0 {
+		return nil, ErrNoSessions
+	}
+
+	filename := sessionDir() + "/" + files[len(files)-1].Name()
 
 	file, err := os.Open(filename)
 	if err != nil {
@@ -198,12 +212,15 @@ func LoadSession(filename string) (*Session, error) {
 	}
 	defer file.Close()
 
+	var session Session
 	err = json.NewDecoder(file).Decode(&session)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("decoding %s %w", filename, err)
 	}
 
 	session.filename = filename
+
+	fmt.Fprintf(os.Stderr, "Loaded: %s\n", filename)
 
 	return &session, nil
 }
@@ -275,7 +292,22 @@ func (s *Session) addPeriod(kind periodKind, duration time.Duration) {
 	s.Periods = append(s.Periods, &Period{Index: len(s.Periods), Kind: kind, Duration: duration})
 }
 
-func NewSession(dur time.Duration, filename string) (*Session, error) {
+func (s *Session) Filename() string {
+	return s.filename
+}
+
+func sessionDir() string {
+	dir := viper.GetString("datadir") + "/sessions"
+	err := os.MkdirAll(dir, 0755)
+	if err != nil {
+		log.Fatal(err)
+	}
+	return dir
+}
+
+func NewSession(dur time.Duration) (*Session, error) {
+	filename := fmt.Sprintf("%s/%s.json", sessionDir(), time.Now().Format("20060102150405"))
+
 	session := Session{
 		filename:  filename,
 		CreatedAt: time.Now(),

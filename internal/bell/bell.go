@@ -1,7 +1,6 @@
 package bell
 
 import (
-	"log"
 	"os/exec"
 )
 
@@ -22,9 +21,10 @@ import (
 // 	"/System/Library/Sounds/Tink.aiff",
 // }
 
-func Play(sound string) {
+func Play(sound string) error {
 	cmd := exec.Command("afplay", "/System/Library/Sounds/"+sound+".aiff")
 	if err := cmd.Run(); err != nil {
-		log.Fatal(err)
+		return err
 	}
+	return nil
 }
