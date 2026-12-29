@@ -1,54 +1,46 @@
 # AGENTS.md
 
-Megawork is a small Go (1.22) CLI for timeboxed work sessions (pomodoro-style cycles). It stores each session as a JSON file and drives an interactive loop that prompts for prepare/plan/review/debrief text while a timer runs.
+Megawork is a single-process Go TUI (bubbletea) for timeboxed work sessions modelled on the Ultraworking Work Cycles template: a session is prepared once, then repeats plan → 30m work → review → 10m break until the user ends it and completes a debrief. State is persisted as an event stream via the owner's `github.com/rcy/evoke` event-sourcing library so sessions auto-resume.
 
 ## Commands
 
-- Build: `go build -o megawork .` (or `go run . <subcommand>`)
-- Run subcommands: `go run . init [-d 3h50m]`, `go run . start`, `go run . show`, `go run . loop`, `go run . soundcheck`
-- Tests: none exist in the repo (no `_test.go` files); there is no Makefile or CI config.
+- Build: `go build -o megawork .`
+- Run: `go run .` (flags: `-work 30m`, `-break 10m`, `-datadir ~/.megawork`)
+- Test: `go test ./...`
+- Vet/format: `go vet ./...`, `gofmt -l .`
 - Nix shell with Go + gopls: `nix-shell shell.nix`
 
 ## Layout
 
-- `main.go` → `cmd.Execute()`
-- `cmd/` — Cobra subcommands (`root.go`, `init.go`, `start.go`, `show.go`, `loop.go`, `soundcheck.go`). Each registers itself in `init()` via `rootCmd.AddCommand`.
-- `cycles/` — session/period model, JSON persistence, schedule computation, time/state logic. This is the core domain package.
-- `internal/ui/` — interactive loop (`ui.Loop`) that prompts via stdin and ticks every second.
-- `internal/bell/` — sound playback.
+- `main.go` — flag parsing, opens `app`, runs bubbletea program with alt screen.
+- `internal/session/` — domain. `events.go` (events, commands, sheet-shaped field structs), `session.go` (aggregate: command validation → events), `state.go` (projection: `Apply`, `Replay`, time-based `StatusAt`), tests.
+- `internal/app/` — `Open(datadir, work, breakDur)`: opens evoke `NewFileStore(<datadir>/events.db)`, registers event types, wires `AggregateHandler` into `CommandBus`, resumes latest in-progress session or creates a new UUID. `Send` dispatches a command and reloads the projection.
+- `internal/tui/` — bubbletea `Model` (screens keyed off `session.Phase`), `form.go` (generic field form), `style.go` (lipgloss styles), tests.
+- `internal/bell/` — macOS `afplay` sound playback (silently fails elsewhere).
 
-(Note: `bell/bell.go` at repo root is a stale tracked copy; active code is `internal/bell/bell.go`.)
+## Domain flow & time semantics
 
-## Data & Config
+Phases: `prepare → plan → work → review → (break with next cycle's plan) → work...`; the next cycle is planned at the beginning of the break so work starts as soon as the break timer expires. `e` during work/break ends the session → `debrief → done`.
 
-- Session files live in `<datadir>/sessions/`, where `datadir` is a persistent flag on `rootCmd` defaulting to `/tmp/megawork`. It is read through viper (`viper.GetString("datadir")`), not the flag directly.
-- Viper config file is `$HOME/.megawork.yaml` (or `--config`).
-- `LoadSession()` opens the **last** file from `os.ReadDir(sessionDir())` — i.e. newest by filename because `NewSession` names files `YYYYMMDDHHMMSS.json`. It prints `Loaded: <path>` to stderr.
-- `Session`/`Period` have no JSON tags, so serialized keys are PascalCase (`CreatedAt`, `StartedAt`, `Periods`, `Kind`, ...). `Session.filename` is unexported and thus not persisted; it is re-derived on load and required by `Save()`.
+- Events: `SessionPrepared` (stores Prepare fields + WorkDuration/BreakDuration), `CyclePlanned` (1-based `Cycle`, Plan), `ReviewRecorded` (Review), `SessionEnded`, `DebriefRecorded`.
+- **No events are emitted on timer expiry**: phase/cycle is derived entirely in `State.StatusAt(now)` from the last event's timestamp plus wall-clock durations. Work ends at `workStart + WorkDuration` where `workStart` is `PlannedAt`, or the previous cycle's `ReviewedAt + BreakDuration` if the cycle was planned during that break. Review then waits for user input; break starts at `ReviewedAt` and lasts `BreakDuration`. Planning cycle n+1 is allowed once cycle n is reviewed (including during the break); if not planned by the time the break ends, the session waits in `plan`.
+- Timers keep running while the app is closed. On resume a work phase may instantly be in `review`, a planned cycle may still be in `break`, or an unplanned cycle may be waiting in `plan`.
+- Aggregate validation (don't bypass it): prepare requires Goal; plan requires prepared/unended session, sequential cycle number, previous cycle reviewed, non-empty Target, Energy/Morale 0-10; review requires a planned unreviewed cycle; debrief requires session ended; commands must carry the aggregate's UUID.
+- `StatusAt` has a value receiver (callers use it on copied states); `Apply`/`Replay` tolerate only these event types.
 
-## Architecture / Flow
+## Persistence gotchas (evoke)
 
-1. `init` calls `cycles.NewSession(dur)` which builds the schedule: 30m `work`, then repeating 10m `break` + 30m `work` while remaining ≥ 40m. Leftover < 40m is discarded. Minimum flag duration is 1m, but the constructor subtracts 30m unconditionally.
-2. `start` calls `session.Start(now)`: sets `StartedAt`, runs `computeSchedule()` which back-fills each `Period.StartedAt` sequentially from session start, and saves.
-3. `show` prints periods with markers: `>>>` current, `[X]` past, blank future.
-4. `loop` loads the session and enters `ui.Loop()`, which polls `State()` every second. State transitions (`ready`→`cycling`→`completed`) trigger `bell.Play` in a goroutine.
-   - The loop collects `Prepare` (once), `Review` on the last work period, `Plan` on the next/current work period, and `Debrief` at completion, saving after each prompt.
-   - Status messages (`state:...`, lastWorkCycle, etc.) are printed to stdout alongside prompts.
+- Events are typed by `evoke.TypeName` (struct name) and JSON-marshaled; every event type must be registered with `evoke.RegisterEvent(fs, ...)` before reading or `LoadStream` fails with "event not registered". Add registration in `app.Open` when adding a new event type.
+- Commands are keyed by type name in the `CommandBus`; register value types in `app.Open` (not pointers).
+- `evoke.FileStore` only exposes aggregate lookup via `DebugEvents()` (not on the `EventStore` interface); `app.Open` type-asserts for it and treats the last event's `AggregateID` as the active session. If that session is debriefed, a new UUID session starts.
+- Store path is `<datadir>/events.db` (default `~/.megawork`), SQLite + WAL.
 
-## Gotchas
+## TUI conventions & gotchas
 
-- Current period is derived purely from wall-clock elapsed time since `Session.StartedAt` by summing period durations in `currentPeriodIndex()`; it does not check per-period `StartedAt`.
-- `State()` returns `completed` once `StartedAt + total Duration` has passed, even before `show`/`loop` are ever run.
-- `bell.Play` shells out to macOS-only `afplay /System/Library/Sounds/<name>.aiff`; `loop` uses `"Frog"`, `soundcheck` uses `"Hero"`. It will fail on non-macOS.
-- `readline()` creates a new `bufio.Reader` per prompt and treats EOF as empty input; piped input may behave oddly across successive prompts.
-- `internal/ui.sessionUI` embeds `cycles.Session` by value (via `New(s cycles.Session)`), so mutations go through the embedded copy and `Save()` persists it.
-- `Period.start()` is unused by the main flow (schedule filling happens in `computeSchedule`).
-- `Accessors PreviousPeriod`/`NextPeriod` index directly without bounds checks; `LastWorkPeriod`/`NextOrCurrentWorkPeriod` rely on `Period.Index` matching slice position.
-- No locking or atomic writes: `Save()` truncates and rewrites the JSON file in place. A crash mid-write corrupts the session.
-- Root contains editor backup artifacts (`main.go~`, `main.go.orig*`, `session.json~`, `shell.nix~`) and a stray `session.json`; ignore them.
-
-## Conventions
-
-- Errors returned by Cobra `RunE` commands propagate; `show` uses `log.Fatal`/stderr messages instead. Sentinel errors: `cycles.ErrNoSessions`, `cycles.ErrPeriodAlreadyStarted`.
-- Comments are minimal and sometimes stale (large commented-out blocks for state/period kinds exist in `cycles/cycles.go` and `cmd/show.go`); don't rely on commented code as current behavior.
-- Code style follows standard `gofmt`.
+- `Model.Update` on `tickMsg` must return both `refresh(...)` and `tick()` (1s `tea.Tick`); forgetting to reschedule freezes the countdown.
+- `refresh` only rebuilds the form when phase or cycle changes (except it preserves the plan form when a break ends mid-planning), and rings the bell (goroutine `bell.Play("Frog")`) only on automatic transitions, not on form submission.
+- During a break, the plan form for the next cycle is shown until submitted; afterwards the break timer screen shows with `q`/`e`. Forms: `tab`/`down` and `shift+tab`/`up` move focus, `enter` advances and submits on the last field, bool fields toggle with space/y/n/arrows, `ctrl+c` quits. Submission errors go to `form.errMsg`; domain validation errors surface there too.
+- In work/break timer screens `q` quits (state persists; relaunch resumes), `e` sends `EndSession`. In forms only `ctrl+c` quits so `q` can be typed.
+- After all fields are edited, `Model.submit` sends the command via `app.Send` and calls `refresh(at, false)`.
+- Key bindings and prompts are duplicated in `View()` help lines; keep them in sync with `Update`.
+- `go.mod` currently targets Go 1.24.2 (bubbletea/evoke requirement); local toolchain auto-upgrades if needed.

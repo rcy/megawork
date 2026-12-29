@@ -1,0 +1,242 @@
+package session
+
+import (
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/rcy/evoke"
+)
+
+var testID = uuid.New()
+
+func apply(t *testing.T, s *Session, cmd evoke.Command) {
+	t.Helper()
+	evs, err := s.HandleCommand(cmd)
+	if err != nil {
+		t.Fatalf("HandleCommand(%T): %v", cmd, err)
+	}
+	for _, e := range evs {
+		if err := s.Apply(e); err != nil {
+			t.Fatalf("Apply(%T): %v", e, err)
+		}
+	}
+}
+
+func prepared(t *testing.T, t0 time.Time) *Session {
+	t.Helper()
+	s := New(testID)
+	apply(t, s, PrepareSession{
+		ID:      testID,
+		Prepare: Prepare{Goal: "write the program"},
+		At:      t0,
+	})
+	return s
+}
+
+func TestFlowThroughPhases(t *testing.T) {
+	t0 := time.Date(2026, 1, 2, 9, 0, 0, 0, time.UTC)
+
+	var st State
+	if got := st.StatusAt(t0).Phase; got != PhasePrepare {
+		t.Fatalf("fresh state phase = %v, want prepare", got)
+	}
+
+	s := prepared(t, t0)
+	st = s.State()
+	if got := st.StatusAt(t0).Phase; got != PhasePlan {
+		t.Fatalf("after prepare phase = %v, want plan", got)
+	}
+	if got := st.StatusAt(t0).Cycle; got != 1 {
+		t.Fatalf("cycle = %d, want 1", got)
+	}
+
+	planAt := t0.Add(time.Minute)
+	apply(t, s, PlanCycle{ID: testID, Cycle: 1, Plan: Plan{Target: "do it", Energy: 7, Morale: 5}, At: planAt})
+	st = s.State()
+
+	mid := planAt.Add(10 * time.Minute)
+	status := st.StatusAt(mid)
+	if status.Phase != PhaseWork || status.Cycle != 1 {
+		t.Fatalf("mid-cycle = %+v, want work cycle 1", status)
+	}
+	if want := planAt.Add(DefaultWorkDuration); !status.PhaseEndsAt.Equal(want) {
+		t.Fatalf("work ends at %v, want %v", status.PhaseEndsAt, want)
+	}
+
+	// Work timer expired -> review is owed.
+	if got := st.StatusAt(planAt.Add(DefaultWorkDuration)).Phase; got != PhaseReview {
+		t.Fatalf("after work phase = %v, want review", got)
+	}
+	if got := st.StatusAt(planAt.Add(45 * time.Minute)).Phase; got != PhaseReview {
+		t.Fatalf("long after work phase = %v, want review", got)
+	}
+
+	reviewAt := planAt.Add(31 * time.Minute)
+	apply(t, s, RecordReview{ID: testID, Cycle: 1, Review: Review{CompletedTarget: true, Energy: 6, Morale: 6}, At: reviewAt})
+	st = s.State()
+
+	status = st.StatusAt(reviewAt.Add(5 * time.Minute))
+	if status.Phase != PhaseBreak || status.Cycle != 1 {
+		t.Fatalf("in break = %+v, want break cycle 1", status)
+	}
+	if want := reviewAt.Add(DefaultBreakDuration); !status.PhaseEndsAt.Equal(want) {
+		t.Fatalf("break ends at %v, want %v", status.PhaseEndsAt, want)
+	}
+
+	planAt2 := reviewAt.Add(2 * time.Minute)
+	apply(t, s, PlanCycle{ID: testID, Cycle: 2, Plan: Plan{Target: "again", Energy: 8, Morale: 8}, At: planAt2})
+	st = s.State()
+
+	status = st.StatusAt(planAt2.Add(time.Minute))
+	if status.Phase != PhaseBreak || status.Cycle != 1 {
+		t.Fatalf("during break after planning cycle 2 = %+v, want break cycle 1", status)
+	}
+
+	breakEnd := reviewAt.Add(DefaultBreakDuration)
+	status = st.StatusAt(breakEnd)
+	if status.Phase != PhaseWork || status.Cycle != 2 {
+		t.Fatalf("after break = %+v, want work cycle 2", status)
+	}
+	if want := breakEnd.Add(DefaultWorkDuration); !status.PhaseEndsAt.Equal(want) {
+		t.Fatalf("cycle 2 work ends at %v, want %v", status.PhaseEndsAt, want)
+	}
+
+	endAt := breakEnd.Add(10 * time.Minute)
+	apply(t, s, EndSession{ID: testID, At: endAt})
+	if got := s.State().StatusAt(endAt); got.Phase != PhaseDebrief {
+		t.Fatalf("after end phase = %v, want debrief", got)
+	}
+
+	apply(t, s, RecordDebrief{ID: testID, Debrief: Debrief{Done: "lots"}, At: endAt.Add(time.Minute)})
+	if got := s.State().StatusAt(endAt.Add(2 * time.Minute)); got.Phase != PhaseDone {
+		t.Fatalf("after debrief phase = %v, want done", got)
+	}
+}
+
+func TestCommandValidation(t *testing.T) {
+	t0 := time.Date(2026, 1, 2, 9, 0, 0, 0, time.UTC)
+
+	t.Run("prepare requires goal", func(t *testing.T) {
+		s := New(testID)
+		if _, err := s.HandleCommand(PrepareSession{ID: testID, At: t0}); err == nil {
+			t.Fatal("expected error for empty goal")
+		}
+	})
+
+	t.Run("plan requires prepare", func(t *testing.T) {
+		s := New(testID)
+		_, err := s.HandleCommand(PlanCycle{ID: testID, Cycle: 1, Plan: Plan{Target: "x"}, At: t0})
+		if !errors.Is(err, ErrNotPrepared) {
+			t.Fatalf("err = %v, want ErrNotPrepared", err)
+		}
+	})
+
+	t.Run("plan requires target and valid ratings", func(t *testing.T) {
+		s := prepared(t, t0)
+		if _, err := s.HandleCommand(PlanCycle{ID: testID, Cycle: 1, Plan: Plan{Energy: 5, Morale: 5}, At: t0}); err == nil {
+			t.Fatal("expected error for empty target")
+		}
+		if _, err := s.HandleCommand(PlanCycle{ID: testID, Cycle: 1, Plan: Plan{Target: "x", Energy: 11, Morale: 5}, At: t0}); err == nil {
+			t.Fatal("expected error for energy > 10")
+		}
+	})
+
+	t.Run("cycle must be next in order", func(t *testing.T) {
+		s := prepared(t, t0)
+		_, err := s.HandleCommand(PlanCycle{ID: testID, Cycle: 2, Plan: Plan{Target: "x", Energy: 5, Morale: 5}, At: t0})
+		if err == nil {
+			t.Fatal("expected error for out-of-order cycle")
+		}
+	})
+
+	t.Run("review requires planned cycle", func(t *testing.T) {
+		s := prepared(t, t0)
+		_, err := s.HandleCommand(RecordReview{ID: testID, Cycle: 1, Review: Review{Energy: 5, Morale: 5}, At: t0})
+		if err == nil {
+			t.Fatal("expected error for reviewing unplanned cycle")
+		}
+	})
+
+	t.Run("cycle cannot be reviewed twice", func(t *testing.T) {
+		s := prepared(t, t0)
+		apply(t, s, PlanCycle{ID: testID, Cycle: 1, Plan: Plan{Target: "x", Energy: 5, Morale: 5}, At: t0})
+		apply(t, s, RecordReview{ID: testID, Cycle: 1, Review: Review{Energy: 5, Morale: 5}, At: t0.Add(time.Hour)})
+		if _, err := s.HandleCommand(RecordReview{ID: testID, Cycle: 1, Review: Review{Energy: 5, Morale: 5}, At: t0.Add(time.Hour)}); err == nil {
+			t.Fatal("expected error for double review")
+		}
+	})
+
+	t.Run("next cycle can be planned during break", func(t *testing.T) {
+		s := prepared(t, t0)
+		apply(t, s, PlanCycle{ID: testID, Cycle: 1, Plan: Plan{Target: "x", Energy: 5, Morale: 5}, At: t0})
+		reviewAt := t0.Add(31 * time.Minute)
+		apply(t, s, RecordReview{ID: testID, Cycle: 1, Review: Review{Energy: 5, Morale: 5}, At: reviewAt})
+		apply(t, s, PlanCycle{ID: testID, Cycle: 2, Plan: Plan{Target: "y", Energy: 5, Morale: 5}, At: reviewAt.Add(5 * time.Minute)})
+		if got := s.State().StatusAt(reviewAt.Add(5 * time.Minute)); got.Phase != PhaseBreak {
+			t.Fatalf("phase during break = %v, want break", got.Phase)
+		}
+		if got := s.State().StatusAt(reviewAt.Add(DefaultBreakDuration)); got.Phase != PhaseWork || got.Cycle != 2 {
+			t.Fatalf("after break = %+v, want work cycle 2", got)
+		}
+	})
+
+	t.Run("next cycle can be planned after break", func(t *testing.T) {
+		s := prepared(t, t0)
+		apply(t, s, PlanCycle{ID: testID, Cycle: 1, Plan: Plan{Target: "x", Energy: 5, Morale: 5}, At: t0})
+		reviewAt := t0.Add(31 * time.Minute)
+		apply(t, s, RecordReview{ID: testID, Cycle: 1, Review: Review{Energy: 5, Morale: 5}, At: reviewAt})
+		planAt := reviewAt.Add(DefaultBreakDuration + time.Minute)
+		apply(t, s, PlanCycle{ID: testID, Cycle: 2, Plan: Plan{Target: "y", Energy: 5, Morale: 5}, At: planAt})
+		got := s.State().StatusAt(planAt.Add(time.Minute))
+		if got.Phase != PhaseWork || got.Cycle != 2 {
+			t.Fatalf("after late plan = %+v, want work cycle 2", got)
+		}
+		if want := planAt.Add(DefaultWorkDuration); !got.PhaseEndsAt.Equal(want) {
+			t.Fatalf("work ends at %v, want %v", got.PhaseEndsAt, want)
+		}
+	})
+
+	t.Run("debrief requires ending first", func(t *testing.T) {
+		s := prepared(t, t0)
+		_, err := s.HandleCommand(RecordDebrief{ID: testID, At: t0})
+		if err == nil {
+			t.Fatal("expected error for debrief before end")
+		}
+	})
+
+	t.Run("cannot workout session after end", func(t *testing.T) {
+		s := prepared(t, t0)
+		apply(t, s, EndSession{ID: testID, At: t0})
+		if _, err := s.HandleCommand(PlanCycle{ID: testID, Cycle: 1, Plan: Plan{Target: "x", Energy: 5, Morale: 5}, At: t0}); !errors.Is(err, ErrSessionEnded) {
+			t.Fatalf("err = %v, want ErrSessionEnded", err)
+		}
+	})
+
+	t.Run("aggregate id mismatch", func(t *testing.T) {
+		s := prepared(t, t0)
+		if _, err := s.HandleCommand(EndSession{ID: uuid.New(), At: t0}); err == nil {
+			t.Fatal("expected error for wrong aggregate id")
+		}
+	})
+}
+
+func TestReplay(t *testing.T) {
+	t0 := time.Date(2026, 1, 2, 9, 0, 0, 0, time.UTC)
+	recs := []evoke.RecordedEvent{
+		{Event: SessionPrepared{Prepare: Prepare{Goal: "g"}, WorkDuration: DefaultWorkDuration, BreakDuration: DefaultBreakDuration, At: t0}},
+		{Event: CyclePlanned{Cycle: 1, Plan: Plan{Target: "t1", Energy: 3, Morale: 4}, At: t0}},
+		{Event: ReviewRecorded{Cycle: 1, Review: Review{CompletedTarget: true, Energy: 5, Morale: 6}, At: t0.Add(time.Hour)}},
+	}
+	st, err := Replay(recs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !st.Prepared || len(st.Cycles) != 1 || st.Cycles[0].Review == nil || !st.Cycles[0].Review.CompletedTarget {
+		t.Fatalf("replayed state = %+v", st)
+	}
+	if st.StatusAt(t0.Add(time.Hour+5*time.Minute)).Phase != PhaseBreak {
+		t.Fatalf("replayed state phase = %v", st.StatusAt(t0.Add(time.Hour+5*time.Minute)).Phase)
+	}
+}

@@ -1,0 +1,161 @@
+package session
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/rcy/evoke"
+)
+
+var (
+	ErrNotPrepared      = errors.New("session has not been prepared")
+	ErrAlreadyPrepared  = errors.New("session already prepared")
+	ErrSessionEnded     = errors.New("session has ended")
+	ErrAlreadyDebriefed = errors.New("session already debriefed")
+)
+
+// Session is the aggregate that validates and turns commands into events.
+type Session struct {
+	id    uuid.UUID
+	state State
+}
+
+func New(id uuid.UUID) *Session {
+	return &Session{id: id}
+}
+
+func (s *Session) Apply(evt evoke.Event) error {
+	return s.state.Apply(evt)
+}
+
+func (s *Session) State() State {
+	return s.state
+}
+
+func (s *Session) HandleCommand(cmd evoke.Command) ([]evoke.Event, error) {
+	if cmd.AggregateID() != s.id {
+		return nil, fmt.Errorf("aggregate id mismatch")
+	}
+
+	st := &s.state
+	switch c := cmd.(type) {
+	case PrepareSession:
+		if st.Prepared {
+			return nil, ErrAlreadyPrepared
+		}
+		if strings.TrimSpace(c.Prepare.Goal) == "" {
+			return nil, errors.New("session goal is required")
+		}
+		wd := c.WorkDuration
+		if wd <= 0 {
+			wd = DefaultWorkDuration
+		}
+		bd := c.BreakDuration
+		if bd <= 0 {
+			bd = DefaultBreakDuration
+		}
+		return []evoke.Event{SessionPrepared{
+			Prepare:       c.Prepare,
+			WorkDuration:  wd,
+			BreakDuration: bd,
+			At:            atOrNow(c.At),
+		}}, nil
+
+	case PlanCycle:
+		if !st.Prepared {
+			return nil, ErrNotPrepared
+		}
+		if st.Ended {
+			return nil, ErrSessionEnded
+		}
+		next := len(st.Cycles) + 1
+		if c.Cycle != next {
+			return nil, fmt.Errorf("cannot plan cycle %d: next cycle is %d", c.Cycle, next)
+		}
+		if n := len(st.Cycles); n > 0 {
+			if st.Cycles[n-1].Review == nil {
+				return nil, fmt.Errorf("cycle %d has not been reviewed yet", n)
+			}
+		}
+		if strings.TrimSpace(c.Plan.Target) == "" {
+			return nil, errors.New("cycle target is required")
+		}
+		if err := checkRating("energy", c.Plan.Energy); err != nil {
+			return nil, err
+		}
+		if err := checkRating("morale", c.Plan.Morale); err != nil {
+			return nil, err
+		}
+		return []evoke.Event{CyclePlanned{
+			Cycle: c.Cycle,
+			Plan:  c.Plan,
+			At:    atOrNow(c.At),
+		}}, nil
+
+	case RecordReview:
+		if !st.Prepared {
+			return nil, ErrNotPrepared
+		}
+		if st.Ended {
+			return nil, ErrSessionEnded
+		}
+		if c.Cycle < 1 || c.Cycle > len(st.Cycles) {
+			return nil, fmt.Errorf("cannot review cycle %d: no such cycle", c.Cycle)
+		}
+		cyc := st.Cycles[c.Cycle-1]
+		if cyc.Review != nil {
+			return nil, fmt.Errorf("cycle %d has already been reviewed", c.Cycle)
+		}
+		if err := checkRating("energy", c.Review.Energy); err != nil {
+			return nil, err
+		}
+		if err := checkRating("morale", c.Review.Morale); err != nil {
+			return nil, err
+		}
+		return []evoke.Event{ReviewRecorded{
+			Cycle:  c.Cycle,
+			Review: c.Review,
+			At:     atOrNow(c.At),
+		}}, nil
+
+	case EndSession:
+		if !st.Prepared {
+			return nil, ErrNotPrepared
+		}
+		if st.Ended {
+			return nil, ErrSessionEnded
+		}
+		return []evoke.Event{SessionEnded{At: atOrNow(c.At)}}, nil
+
+	case RecordDebrief:
+		if !st.Ended {
+			return nil, errors.New("session must be ended before debrief")
+		}
+		if st.Debriefed {
+			return nil, ErrAlreadyDebriefed
+		}
+		return []evoke.Event{DebriefRecorded{
+			Debrief: c.Debrief,
+			At:      atOrNow(c.At),
+		}}, nil
+	}
+
+	return nil, fmt.Errorf("unknown command %T", cmd)
+}
+
+func atOrNow(t time.Time) time.Time {
+	if t.IsZero() {
+		return time.Now()
+	}
+	return t
+}
+
+func checkRating(name string, v int) error {
+	if v < 0 || v > 10 {
+		return fmt.Errorf("%s must be between 0 and 10", name)
+	}
+	return nil
+}
