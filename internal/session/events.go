@@ -40,6 +40,12 @@ type Review struct {
 	Morale          int    // 0-10
 }
 
+// Note is a free-form note captured while a cycle is running.
+type Note struct {
+	Text string
+	At   time.Time
+}
+
 // Debrief holds the answers to the session-level DEBRIEF sheet.
 type Debrief struct {
 	Done      string // What did I get done this session?
@@ -66,6 +72,12 @@ type ReviewRecorded struct {
 	Cycle  int // 1-based
 	Review Review
 	At     time.Time
+}
+
+type NoteRecorded struct {
+	Cycle int // 1-based
+	Text  string
+	At    time.Time
 }
 
 type SessionEnded struct {
@@ -104,6 +116,15 @@ type RecordReview struct {
 }
 
 func (c RecordReview) AggregateID() uuid.UUID { return c.ID }
+
+type RecordNote struct {
+	ID    uuid.UUID
+	Cycle int
+	Text  string
+	At    time.Time
+}
+
+func (c RecordNote) AggregateID() uuid.UUID { return c.ID }
 
 type EndSession struct {
 	ID uuid.UUID

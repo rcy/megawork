@@ -21,6 +21,9 @@ func TestResumeAndNewSession(t *testing.T) {
 	if err := a.Send(session.PlanCycle{ID: a.ID(), Cycle: 1, Plan: session.Plan{Target: "t", Energy: 5, Morale: 5}, At: now.Add(time.Minute)}); err != nil {
 		t.Fatal(err)
 	}
+	if err := a.Send(session.RecordNote{ID: a.ID(), Cycle: 1, Text: "note", At: now.Add(2 * time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
 	id := a.ID()
 	if err := a.Close(); err != nil {
 		t.Fatal(err)
@@ -36,6 +39,9 @@ func TestResumeAndNewSession(t *testing.T) {
 	}
 	if len(b.State().Cycles) != 1 || b.State().Prepare.Goal != "g" {
 		t.Fatalf("resumed state = %+v", b.State())
+	}
+	if notes := b.State().Cycles[0].Notes; len(notes) != 1 || notes[0].Text != "note" {
+		t.Fatalf("resumed notes = %+v", notes)
 	}
 	if b.WorkDuration != session.DefaultWorkDuration {
 		t.Fatalf("resumed work duration = %v, want stored default", b.WorkDuration)

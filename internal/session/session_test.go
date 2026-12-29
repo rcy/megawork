@@ -240,3 +240,42 @@ func TestReplay(t *testing.T) {
 		t.Fatalf("replayed state phase = %v", st.StatusAt(t0.Add(time.Hour+5*time.Minute)).Phase)
 	}
 }
+
+func TestRecordNote(t *testing.T) {
+	t0 := time.Date(2026, 1, 2, 9, 0, 0, 0, time.UTC)
+	s := prepared(t, t0)
+	if _, err := s.HandleCommand(RecordNote{ID: testID, Cycle: 1, Text: "no cycle yet", At: t0}); err == nil {
+		t.Fatal("expected error noting unplanned cycle")
+	}
+	apply(t, s, PlanCycle{ID: testID, Cycle: 1, Plan: Plan{Target: "x", Energy: 5, Morale: 5}, At: t0})
+	if _, err := s.HandleCommand(RecordNote{ID: testID, Cycle: 1, Text: "   ", At: t0}); err == nil {
+		t.Fatal("expected error for empty note")
+	}
+	noteAt := t0.Add(5 * time.Minute)
+	apply(t, s, RecordNote{ID: testID, Cycle: 1, Text: "remember this", At: noteAt})
+	notes := s.State().Cycles[0].Notes
+	if len(notes) != 1 || notes[0].Text != "remember this" || !notes[0].At.Equal(noteAt) {
+		t.Fatalf("notes = %+v", notes)
+	}
+
+	apply(t, s, EndSession{ID: testID, At: t0.Add(time.Hour)})
+	if _, err := s.HandleCommand(RecordNote{ID: testID, Cycle: 1, Text: "late", At: t0.Add(time.Hour)}); !errors.Is(err, ErrSessionEnded) {
+		t.Fatalf("err after end = %v, want ErrSessionEnded", err)
+	}
+}
+
+func TestReplayNotes(t *testing.T) {
+	t0 := time.Date(2026, 1, 2, 9, 0, 0, 0, time.UTC)
+	recs := []evoke.RecordedEvent{
+		{Event: SessionPrepared{Prepare: Prepare{Goal: "g"}, WorkDuration: DefaultWorkDuration, BreakDuration: DefaultBreakDuration, At: t0}},
+		{Event: CyclePlanned{Cycle: 1, Plan: Plan{Target: "t1", Energy: 3, Morale: 4}, At: t0}},
+		{Event: NoteRecorded{Cycle: 1, Text: "note one", At: t0.Add(time.Minute)}},
+	}
+	st, err := Replay(recs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(st.Cycles[0].Notes) != 1 || st.Cycles[0].Notes[0].Text != "note one" {
+		t.Fatalf("replayed notes = %+v", st.Cycles[0].Notes)
+	}
+}

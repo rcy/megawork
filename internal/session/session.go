@@ -121,6 +121,25 @@ func (s *Session) HandleCommand(cmd evoke.Command) ([]evoke.Event, error) {
 			At:     atOrNow(c.At),
 		}}, nil
 
+	case RecordNote:
+		if !st.Prepared {
+			return nil, ErrNotPrepared
+		}
+		if st.Ended {
+			return nil, ErrSessionEnded
+		}
+		if c.Cycle < 1 || c.Cycle > len(st.Cycles) {
+			return nil, fmt.Errorf("cannot note cycle %d: no such cycle", c.Cycle)
+		}
+		if strings.TrimSpace(c.Text) == "" {
+			return nil, errors.New("note text is required")
+		}
+		return []evoke.Event{NoteRecorded{
+			Cycle: c.Cycle,
+			Text:  c.Text,
+			At:    atOrNow(c.At),
+		}}, nil
+
 	case EndSession:
 		if !st.Prepared {
 			return nil, ErrNotPrepared

@@ -43,6 +43,7 @@ func (p Phase) String() string {
 type Cycle struct {
 	Plan       Plan
 	PlannedAt  time.Time
+	Notes      []Note
 	Review     *Review
 	ReviewedAt time.Time
 }
@@ -74,6 +75,12 @@ func (s *State) Apply(evt evoke.Event) error {
 		s.BreakDuration = e.BreakDuration
 	case CyclePlanned:
 		s.Cycles = append(s.Cycles, Cycle{Plan: e.Plan, PlannedAt: e.At})
+	case NoteRecorded:
+		i := e.Cycle - 1
+		if i < 0 || i >= len(s.Cycles) {
+			return errors.New("note for unknown cycle")
+		}
+		s.Cycles[i].Notes = append(s.Cycles[i].Notes, Note{Text: e.Text, At: e.At})
 	case ReviewRecorded:
 		i := e.Cycle - 1
 		if i < 0 || i >= len(s.Cycles) {

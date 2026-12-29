@@ -2,6 +2,8 @@ package tui
 
 import (
 	"bytes"
+	"io"
+	"strings"
 	"testing"
 	"time"
 
@@ -252,7 +254,7 @@ func TestOSCFormat(t *testing.T) {
 	if got, want := oscStatus("working", "24m left"), "\x1b]7501;state=working:app=megawork:msg=MjRtIGxlZnQ=\x1b\\"; got != want {
 		t.Fatalf("oscStatus = %q, want %q", got, want)
 	}
-	if got, want := oscTitle("mw 24m"), "\x1b]0;mw 24m\x07"; got != want {
+	if got, want := oscTitle("24m work"), "\x1b]0;24m work\x07"; got != want {
 		t.Fatalf("oscTitle = %q, want %q", got, want)
 	}
 	if got := oscTitle("a\x1b]0;b\nc"); got != "\x1b]0;a]0;bc\x07" {
@@ -283,7 +285,7 @@ func TestStatusAndTitleOSC7501(t *testing.T) {
 	var out bytes.Buffer
 	m.statusOut = &out
 	m.Init()
-	want := oscStatus("blocked", "prepare") + oscTitle("mw prepare")
+	want := oscStatus("blocked", "prepare") + oscTitle("prepare")
 	if got := out.String(); got != want {
 		t.Fatalf("initial status = %q, want %q", got, want)
 	}
@@ -291,7 +293,7 @@ func TestStatusAndTitleOSC7501(t *testing.T) {
 	// Prepare -> plan: still blocked but message changes.
 	m.form.fields[0].input.SetValue("goal")
 	m.submit()
-	want += oscStatus("blocked", "plan cycle 1") + oscTitle("mw plan")
+	want += oscStatus("blocked", "plan cycle 1") + oscTitle("plan")
 	if got := out.String(); got != want {
 		t.Fatalf("after prepare = %q, want %q", got, want)
 	}
@@ -301,21 +303,21 @@ func TestStatusAndTitleOSC7501(t *testing.T) {
 	m.form.fields[3].input.SetValue("5")
 	m.form.fields[4].input.SetValue("5")
 	m.submit()
-	want += oscStatus("working", "30m left") + oscTitle("mw 30m")
+	want += oscStatus("working", "30m left") + oscTitle("30m work")
 	if got := out.String(); got != want {
 		t.Fatalf("after plan = %q, want %q", got, want)
 	}
 
 	// A tick that crosses a minute boundary updates both message and title.
 	m.refresh(m.now.Add(time.Minute), false)
-	want += oscStatus("working", "29m left") + oscTitle("mw 29m")
+	want += oscStatus("working", "29m left") + oscTitle("29m work")
 	if got := out.String(); got != want {
 		t.Fatalf("after one minute = %q, want %q", got, want)
 	}
 
 	// Work timer ends -> review requires input -> blocked.
 	m.refresh(m.now.Add(work), false)
-	want += oscStatus("blocked", "review cycle 1") + oscTitle("mw review")
+	want += oscStatus("blocked", "review cycle 1") + oscTitle("review")
 	if got := out.String(); got != want {
 		t.Fatalf("after work expiry = %q, want %q", got, want)
 	}
@@ -325,7 +327,7 @@ func TestStatusAndTitleOSC7501(t *testing.T) {
 	m.form.fields[4].input.SetValue("5")
 	m.form.fields[5].input.SetValue("5")
 	m.submit()
-	want += oscStatus("blocked", "plan next cycle") + oscTitle("mw plan")
+	want += oscStatus("blocked", "plan next cycle") + oscTitle("break")
 	if got := out.String(); got != want {
 		t.Fatalf("after review = %q, want %q", got, want)
 	}
@@ -335,14 +337,14 @@ func TestStatusAndTitleOSC7501(t *testing.T) {
 	m.form.fields[3].input.SetValue("5")
 	m.form.fields[4].input.SetValue("5")
 	m.submit()
-	want += oscStatus("working", "break 10m left") + oscTitle("mw break 10m")
+	want += oscStatus("working", "break 10m left") + oscTitle("10m break")
 	if got := out.String(); got != want {
 		t.Fatalf("after plan during break = %q, want %q", got, want)
 	}
 
 	// Ending session -> debrief needs input -> blocked.
 	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
-	want += oscStatus("blocked", "debrief") + oscTitle("mw debrief")
+	want += oscStatus("blocked", "debrief") + oscTitle("debrief")
 	if got := out.String(); got != want {
 		t.Fatalf("after end = %q, want %q", got, want)
 	}
@@ -350,10 +352,116 @@ func TestStatusAndTitleOSC7501(t *testing.T) {
 	// Debrief -> done, then quit clears status and title.
 	m.form.fields[0].input.SetValue("done")
 	m.submit()
-	want += oscStatus("done", "session complete") + oscTitle("mw done")
+	want += oscStatus("done", "session complete") + oscTitle("done")
 	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'q'}})
 	want += oscClear() + oscTitle("")
 	if got := out.String(); got != want {
 		t.Fatalf("after debrief/quit = %q, want %q", got, want)
+	}
+}
+
+func TestNotesDuringWorkAndLater(t *testing.T) {
+	work := 10 * time.Second
+	brk := 10 * time.Minute
+	a, err := app.Open(t.TempDir(), work, brk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+
+	m := New(a)
+	m.bell = func(string) {}
+	m.statusOut = io.Discard
+	m.form.fields[0].input.SetValue("goal")
+	m.submit()
+	m.form.fields[0].input.SetValue("target")
+	m.form.fields[3].input.SetValue("5")
+	m.form.fields[4].input.SetValue("5")
+	m.submit()
+	if m.phase != session.PhaseWork {
+		t.Fatalf("phase = %v, want work", m.phase)
+	}
+
+	// Press n during work, then save a note.
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}})
+	if m.noteForm == nil {
+		t.Fatal("expected note form after pressing n")
+	}
+	m.noteForm.fields[0].input.SetValue("first note")
+	// Empty notes are rejected.
+	pending := m.noteForm
+	m.noteForm.fields[0].input.SetValue("")
+	m.submitNote()
+	if m.noteForm != pending || m.noteForm.errMsg == "" {
+		t.Fatal("expected empty note to be rejected")
+	}
+	m.noteForm.fields[0].input.SetValue("first note")
+	m.submitNote()
+	if m.noteForm != nil {
+		t.Fatal("expected note form to close after save")
+	}
+	if got := m.state.Cycles[0].Notes; len(got) != 1 || got[0].Text != "first note" {
+		t.Fatalf("notes = %+v", got)
+	}
+	// Notes are visible while working.
+	if v := m.View(); !strings.Contains(v, "NOTES — CYCLE 1") || !strings.Contains(v, "first note") {
+		t.Fatalf("work view missing note:\n%s", v)
+	}
+
+	// Esc cancels a pending note.
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}})
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if m.noteForm != nil {
+		t.Fatal("expected esc to cancel note form")
+	}
+
+	// Work expires -> review shows the notes.
+	m.refresh(time.Now().Add(work+time.Second), false)
+	if m.phase != session.PhaseReview {
+		t.Fatalf("phase = %v, want review", m.phase)
+	}
+	if v := m.View(); !strings.Contains(v, "first note") {
+		t.Fatalf("review view missing note:\n%s", v)
+	}
+
+	// Saving review starts the break with the next cycle's plan form, which
+	// should show the notes from the cycle that just ended.
+	m.form.fields[0].checked = true
+	m.form.fields[4].input.SetValue("5")
+	m.form.fields[5].input.SetValue("5")
+	m.submit()
+	if m.phase != session.PhaseBreak || m.form == nil {
+		t.Fatalf("phase=%v form=%v, want break with plan form", m.phase, m.form)
+	}
+	if v := m.View(); !strings.Contains(v, "PLAN — CYCLE 2") || !strings.Contains(v, "first note") {
+		t.Fatalf("next planning view missing note:\n%s", v)
+	}
+
+	// Save the next plan so the break timer is alone on screen, then end.
+	m.form.fields[0].input.SetValue("next")
+	m.form.fields[3].input.SetValue("5")
+	m.form.fields[4].input.SetValue("5")
+	m.submit()
+	if m.form != nil {
+		t.Fatal("expected plan form to close")
+	}
+
+	// End session -> debrief lists all notes.
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
+	if m.phase != session.PhaseDebrief {
+		t.Fatalf("phase = %v, want debrief", m.phase)
+	}
+	if v := m.View(); !strings.Contains(v, "NOTES") || !strings.Contains(v, "first note") {
+		t.Fatalf("debrief view missing note:\n%s", v)
+	}
+
+	// Done summary still shows the notes.
+	m.form.fields[0].input.SetValue("done")
+	m.submit()
+	if m.phase != session.PhaseDone {
+		t.Fatalf("phase = %v, want done", m.phase)
+	}
+	if v := m.View(); !strings.Contains(v, "first note") {
+		t.Fatalf("summary view missing note:\n%s", v)
 	}
 }

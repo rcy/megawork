@@ -28,9 +28,10 @@ type Model struct {
 	now    time.Time
 	status session.Status
 
-	phase session.Phase
-	cycle int
-	form  *form
+	phase    session.Phase
+	cycle    int
+	form     *form
+	noteForm *form
 
 	width, height int
 	notice        string
@@ -72,23 +73,23 @@ func (m *Model) statusSnapshot() (state, msg, title string) {
 	switch m.phase {
 	case session.PhaseWork:
 		left := timer()
-		return "working", left + " left", "mw " + left
+		return "working", left + " left", fmt.Sprintf("%s work", left)
 	case session.PhasePrepare:
-		return "blocked", "prepare", "mw prepare"
+		return "blocked", "prepare", "prepare"
 	case session.PhasePlan:
-		return "blocked", fmt.Sprintf("plan cycle %d", m.cycle), "mw plan"
+		return "blocked", fmt.Sprintf("plan cycle %d", m.cycle), "plan"
 	case session.PhaseReview:
-		return "blocked", fmt.Sprintf("review cycle %d", m.cycle), "mw review"
+		return "blocked", fmt.Sprintf("review cycle %d", m.cycle), "review"
 	case session.PhaseDebrief:
-		return "blocked", "debrief", "mw debrief"
+		return "blocked", "debrief", "debrief"
 	case session.PhaseBreak:
 		if m.form != nil {
-			return "blocked", "plan next cycle", "mw plan"
+			return "blocked", "plan next cycle", "break"
 		}
 		left := timer()
-		return "working", "break " + left + " left", "mw break " + left
+		return "working", "break " + left + " left", fmt.Sprintf("%s break", left)
 	case session.PhaseDone:
-		return "done", "session complete", "mw done"
+		return "done", "session complete", "done"
 	}
 	return "idle", "", "mw"
 }
@@ -131,6 +132,17 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.clearStatus()
 			return m, tea.Quit
 		}
+		if m.noteForm != nil {
+			if msg.String() == "esc" {
+				m.noteForm = nil
+				return m, nil
+			}
+			submitted, cmd := m.noteForm.Update(msg)
+			if submitted {
+				return m, m.submitNote()
+			}
+			return m, cmd
+		}
 		switch m.phase {
 		case session.PhasePrepare, session.PhasePlan, session.PhaseReview, session.PhaseDebrief:
 			submitted, cmd := m.form.Update(msg)
@@ -145,6 +157,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, tea.Quit
 			case "e":
 				return m, m.endSession()
+			case "n":
+				m.noteForm = m.newNoteForm()
+				return m, nil
 			}
 		case session.PhaseBreak:
 			if m.form != nil {
@@ -160,6 +175,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, tea.Quit
 			case "e":
 				return m, m.endSession()
+			case "n":
+				m.noteForm = m.newNoteForm()
+				return m, nil
 			}
 		case session.PhaseDone:
 			if msg.String() == "q" || msg.String() == "enter" {
@@ -179,6 +197,7 @@ func (m *Model) refresh(now time.Time, ring bool) tea.Cmd {
 	changed := m.status.Phase != m.phase || m.status.Cycle != m.cycle
 	if changed {
 		prevPhase := m.phase
+		m.noteForm = nil
 		keepForm := m.form != nil && prevPhase == session.PhaseBreak &&
 			m.status.Phase == session.PhasePlan && m.status.Cycle == m.cycle+1
 		m.phase = m.status.Phase
@@ -289,6 +308,27 @@ func (m *Model) submit() tea.Cmd {
 	return m.refresh(at, false)
 }
 
+func (m *Model) newNoteForm() *form {
+	return newForm([]fieldSpec{{fieldText, "Note"}})
+}
+
+func (m *Model) submitNote() tea.Cmd {
+	at := time.Now()
+	text := m.noteForm.text(0)
+	if text == "" {
+		m.noteForm.errMsg = "note is required"
+		return nil
+	}
+	cmd := session.RecordNote{ID: m.app.ID(), Cycle: m.cycle, Text: text, At: at}
+	if err := m.app.Send(cmd); err != nil {
+		m.noteForm.errMsg = err.Error()
+		return nil
+	}
+	m.noteForm = nil
+	m.state = m.app.State()
+	return m.refresh(at, false)
+}
+
 func (m *Model) endSession() tea.Cmd {
 	at := time.Now()
 	if err := m.app.Send(session.EndSession{ID: m.app.ID(), At: at}); err != nil {
@@ -379,6 +419,7 @@ func (m *Model) View() string {
 		b.WriteString(helpStyle.Render("tab/enter: next · shift+tab: back · enter on last field: begin · ctrl+c: quit"))
 	case session.PhasePlan:
 		b.WriteString(m.goalBox())
+		b.WriteString(m.notesBox(st.Cycle - 1))
 		b.WriteString(sectionStyle.Render(fmt.Sprintf("PLAN — CYCLE %d", st.Cycle)) + "\n\n")
 		b.WriteString(m.form.View())
 		b.WriteString(helpStyle.Render("tab/enter: next · shift+tab: back · enter on last field: start cycle · ctrl+c: quit"))
@@ -386,10 +427,18 @@ func (m *Model) View() string {
 		b.WriteString(m.timerView())
 		b.WriteString(m.goalBox())
 		b.WriteString(m.currentPlanBox())
-		b.WriteString(helpStyle.Render("q: quit (resume later) · e: end session · ctrl+c: quit"))
+		b.WriteString(m.notesBox(st.Cycle))
+		if m.noteForm != nil {
+			b.WriteString(sectionStyle.Render(fmt.Sprintf("ADD NOTE — CYCLE %d", st.Cycle)) + "\n\n")
+			b.WriteString(m.noteForm.View())
+			b.WriteString(helpStyle.Render("enter: save note · esc: cancel · ctrl+c: quit"))
+		} else {
+			b.WriteString(helpStyle.Render("q: quit (resume later) · e: end session · n: add note · ctrl+c: quit"))
+		}
 	case session.PhaseReview:
 		b.WriteString(m.goalBox())
 		b.WriteString(m.currentPlanBox())
+		b.WriteString(m.notesBox(st.Cycle))
 		b.WriteString(sectionStyle.Render(fmt.Sprintf("REVIEW — CYCLE %d", st.Cycle)) + "\n\n")
 		b.WriteString(m.form.View())
 		b.WriteString(helpStyle.Render("tab/enter: next · shift+tab: back · enter on last field: save review and start break · ctrl+c: quit"))
@@ -397,15 +446,21 @@ func (m *Model) View() string {
 		b.WriteString(m.timerView())
 		b.WriteString(m.goalBox())
 		b.WriteString(m.currentPlanBox())
+		b.WriteString(m.notesBox(st.Cycle))
 		if m.form != nil {
 			b.WriteString(sectionStyle.Render(fmt.Sprintf("PLAN — CYCLE %d", st.Cycle+1)) + "\n\n")
 			b.WriteString(m.form.View())
 			b.WriteString(helpStyle.Render("tab/enter: next · shift+tab: back · enter on last field: save plan · ctrl+c: quit"))
+		} else if m.noteForm != nil {
+			b.WriteString(sectionStyle.Render(fmt.Sprintf("ADD NOTE — CYCLE %d", st.Cycle)) + "\n\n")
+			b.WriteString(m.noteForm.View())
+			b.WriteString(helpStyle.Render("enter: save note · esc: cancel · ctrl+c: quit"))
 		} else {
 			b.WriteString(faintStyle.Render(fmt.Sprintf("Up next: work cycle %d", st.Cycle+1)) + "\n\n")
-			b.WriteString(helpStyle.Render("q: quit (resume later) · e: end session · ctrl+c: quit"))
+			b.WriteString(helpStyle.Render("q: quit (resume later) · e: end session · n: add note · ctrl+c: quit"))
 		}
 	case session.PhaseDebrief:
+		b.WriteString(m.sessionNotesBox())
 		b.WriteString(sectionStyle.Render("DEBRIEF") + "\n\n")
 		b.WriteString(m.form.View())
 		b.WriteString(helpStyle.Render("tab/enter: next · shift+tab: back · enter on last field: finish · ctrl+c: quit"))
@@ -458,6 +513,46 @@ func (m *Model) currentPlanBox() string {
 		b.WriteString(valueStyle.Render("  Hazards: ") + cyc.Plan.Hazards + "\n")
 	}
 	b.WriteString(valueStyle.Render(fmt.Sprintf("  Energy %d · Morale %d", cyc.Plan.Energy, cyc.Plan.Morale)) + "\n\n")
+	return b.String()
+}
+
+func (m *Model) notesBox(cycle int) string {
+	if cycle < 1 || cycle > len(m.state.Cycles) {
+		return ""
+	}
+	notes := m.state.Cycles[cycle-1].Notes
+	if len(notes) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString(sectionStyle.Render(fmt.Sprintf("NOTES — CYCLE %d", cycle)) + "\n")
+	for _, n := range notes {
+		b.WriteString("  • " + n.Text + "\n")
+	}
+	b.WriteString("\n")
+	return b.String()
+}
+
+// sessionNotesBox lists every note across all cycles, for debrief and summary.
+func (m *Model) sessionNotesBox() string {
+	has := false
+	for _, cyc := range m.state.Cycles {
+		if len(cyc.Notes) > 0 {
+			has = true
+			break
+		}
+	}
+	if !has {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString(sectionStyle.Render("NOTES") + "\n")
+	for i, cyc := range m.state.Cycles {
+		for _, n := range cyc.Notes {
+			b.WriteString(valueStyle.Render(fmt.Sprintf("  c%d ", i+1)) + n.Text + "\n")
+		}
+	}
+	b.WriteString("\n")
 	return b.String()
 }
 
@@ -515,7 +610,9 @@ func (m *Model) summaryView() string {
 		}
 		b.WriteString(line + "\n")
 	}
-	b.WriteString("\n" + sectionStyle.Render("DEBRIEF") + "\n")
+	b.WriteString("\n")
+	b.WriteString(m.sessionNotesBox())
+	b.WriteString(sectionStyle.Render("DEBRIEF") + "\n")
 	d := m.state.Debrief
 	for _, kv := range []struct{ k, v string }{
 		{"Done", d.Done},
