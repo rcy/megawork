@@ -577,7 +577,7 @@ func (m *Model) breakReviewPending() bool {
 
 func (m *Model) reviewForm() *form {
 	return newForm([]fieldSpec{
-		{fieldBool, "Done? (y/n or space)"},
+		{fieldBool, "Done?"},
 	})
 }
 
@@ -733,16 +733,13 @@ func (m *Model) inputView() string {
 			b.WriteString(m.editForm.View())
 		}
 	case session.PhaseReview:
-		b.WriteString(sectionStyle.Render(fmt.Sprintf("REVIEW — CYCLE %d", st.Cycle)) + "\n\n")
-		b.WriteString(m.form.View())
+		// Review prompt is rendered inline in the cycle feed.
 	case session.PhaseBreak:
 		if m.form != nil {
-			if m.breakReviewPending() {
-				b.WriteString(sectionStyle.Render(fmt.Sprintf("REVIEW — CYCLE %d", m.reviewCycle())) + "\n\n")
-			} else {
+			if !m.breakReviewPending() {
 				b.WriteString(sectionStyle.Render(fmt.Sprintf("CYCLE %d - PLAN", st.Cycle)) + "\n\n")
+				b.WriteString(m.form.View())
 			}
-			b.WriteString(m.form.View())
 		} else if m.confirm != "" {
 			b.WriteString(m.confirmBox())
 		} else if m.editPlanForm != nil {
@@ -838,6 +835,12 @@ func (m *Model) cycleFeed() string {
 		} else {
 			block.WriteString(fieldLineMuted("notes", cyc.Plan.Notes))
 		}
+		reviewPending := cyc.Review == nil &&
+			((st.Phase == session.PhaseBreak && st.Cycle == n+1) ||
+				(st.Phase == session.PhaseReview && st.Cycle == n && n == len(m.state.Cycles)))
+		if reviewPending && m.form != nil {
+			block.WriteString(m.reviewPromptView())
+		}
 		switch {
 		case st.Phase == session.PhaseReview && st.Cycle == n:
 			block.WriteString(fieldLine("target", cyc.Plan.Target))
@@ -886,6 +889,16 @@ func (m *Model) cycleHeadline(i int, cyc session.Cycle) string {
 // (e.g. "28m30s").
 func (m *Model) phaseTimeLeft() string {
 	return timeLeft(m.status.PhaseEndsAt.Sub(m.now))
+}
+
+// reviewPromptView renders the inline review toggle line: "completed: yes no".
+func (m *Model) reviewPromptView() string {
+	checked := m.form != nil && m.form.boolean(0)
+	yesStyle, noStyle := toggleOffStyle, toggleOnStyle
+	if checked {
+		yesStyle, noStyle = toggleOnStyle, toggleOffStyle
+	}
+	return faintStyle.Render("completed: ") + yesStyle.Render("yes") + " " + noStyle.Render("no") + "\n"
 }
 
 // fieldLine renders "  label: value" in the same style as the session header

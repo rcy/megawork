@@ -75,7 +75,13 @@ func (f *form) Update(msg tea.Msg) (bool, tea.Cmd) {
 		fl := f.fields[f.focus]
 		if fl.kind == fieldBool {
 			switch key.String() {
-			case " ", "y", "n", "Y", "N", "x", "left", "right", "h", "l":
+			case "y", "Y":
+				fl.checked = true
+				f.errMsg = ""
+			case "n", "N":
+				fl.checked = false
+				f.errMsg = ""
+			case " ", "x", "left", "right", "h", "l":
 				fl.checked = !fl.checked
 				f.errMsg = ""
 			}
@@ -138,15 +144,11 @@ func (f *form) View() string {
 			b.WriteString(labelStyle.Render("  "+label) + "\n")
 		}
 		if fl.kind == fieldBool {
-			val := "[ ] no"
+			yesStyle, noStyle := toggleOffStyle, toggleOnStyle
 			if fl.checked {
-				val = "[x] yes"
+				yesStyle, noStyle = toggleOnStyle, toggleOffStyle
 			}
-			if i == f.focus {
-				b.WriteString("    " + focusedInputStyle.Render(val) + "\n")
-			} else {
-				b.WriteString("    " + valueStyle.Render(val) + "\n")
-			}
+			b.WriteString("    " + yesStyle.Render("yes") + " " + noStyle.Render("no") + "\n")
 		} else if i == f.focus {
 			b.WriteString("    " + fl.input.View() + "\n")
 		} else if v := fl.input.Value(); v != "" {
