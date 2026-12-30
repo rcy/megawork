@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -44,7 +45,6 @@ type Model struct {
 	statusOut      io.Writer
 	reportedStatus string
 	reportedTitle  string
-	scroll         int // lines scrolled up from the bottom of the feed
 }
 
 func New(a *app.App) *Model {
@@ -136,16 +136,6 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.String() == "ctrl+c" {
 			m.clearStatus()
 			return m, tea.Quit
-		}
-		switch msg.String() {
-		case "up", "ctrl+p":
-			if m.scroll > 0 {
-				m.scroll--
-			}
-			return m, nil
-		case "down", "ctrl+n":
-			m.scroll++
-			return m, nil
 		}
 		if m.confirm != "" {
 			switch msg.String() {
@@ -284,7 +274,6 @@ func (m *Model) refresh(now time.Time, ring bool) tea.Cmd {
 		m.editForm = nil
 		m.editPlanForm = nil
 		m.confirm = ""
-		m.scroll = 0
 		keepForm := m.form != nil && prevPhase == session.PhaseBreak &&
 			m.status.Phase == session.PhasePlan && m.status.Cycle == m.cycle
 		m.phase = m.status.Phase
@@ -574,15 +563,7 @@ func (m *Model) View() string {
 			avail = 1
 		}
 		if len(lines) > avail {
-			maxOffset := len(lines) - avail
-			offset := m.scroll
-			if offset < 0 {
-				offset = 0
-			}
-			if offset > maxOffset {
-				offset = maxOffset
-			}
-			lines = lines[offset : offset+avail]
+			lines = lines[:avail]
 		} else {
 			for len(lines) < avail {
 				lines = append(lines, "")
@@ -655,12 +636,7 @@ func (m *Model) headerView() string {
 		}
 		b.WriteString(faintStyle.Render("  "+kv.k+": ") + valueStyle.Render(kv.v) + "\n")
 	}
-	suffix := "  ↑/↓ · C-p/C-n: scroll"
-	dashes := m.contentWidth() - ansi.StringWidth(suffix)
-	if dashes < 1 {
-		dashes = 1
-	}
-	b.WriteString(faintStyle.Render(strings.Repeat("─", dashes)+suffix) + "\n")
+	b.WriteString(faintStyle.Render(strings.Repeat("─", m.contentWidth())) + "\n")
 	return b.String()
 }
 
@@ -792,55 +768,42 @@ func (m *Model) cycleFeed() string {
 	if len(m.state.Cycles) == 0 {
 		return ""
 	}
+	// Only the focused cycle is shown: the one being worked/reviewed, or (during
+	// break) the upcoming one. Past cycles stay off screen.
+	idx := m.status.Cycle - 1
+	if idx < 0 || idx >= len(m.state.Cycles) {
+		return ""
+	}
+	cyc := m.state.Cycles[idx]
 	var b strings.Builder
-	for i := len(m.state.Cycles) - 1; i >= 0; i-- {
-		cyc := m.state.Cycles[i]
-		n := i + 1
-		muted := !m.isCurrentCycle(n)
-
-		if i != len(m.state.Cycles)-1 {
-			b.WriteString(m.cycleDivider())
+	b.WriteString(m.cycleHeadline(idx, cyc) + "\n")
+	b.WriteString(m.chatLine(false, "PLAN", "target: "+cyc.Plan.Target))
+	var details []string
+	if cyc.Plan.GetStarted != "" {
+		details = append(details, "start: "+cyc.Plan.GetStarted)
+	}
+	if cyc.Plan.Hazards != "" {
+		details = append(details, "hazards: "+cyc.Plan.Hazards)
+	}
+	details = append(details, fmt.Sprintf("energy %d", cyc.Plan.Energy), fmt.Sprintf("morale %d", cyc.Plan.Morale))
+	b.WriteString(m.chatContinuation(false, strings.Join(details, " · ")))
+	if cyc.Review != nil {
+		mark := "[ ] target not completed"
+		if cyc.Review.CompletedTarget {
+			mark = "[x] target completed"
 		}
-		b.WriteString(m.cycleHeadline(i, cyc) + "\n")
-		b.WriteString(m.chatLine(muted, "PLAN", "target: "+cyc.Plan.Target))
-		var details []string
-		if cyc.Plan.GetStarted != "" {
-			details = append(details, "start: "+cyc.Plan.GetStarted)
-		}
-		if cyc.Plan.Hazards != "" {
-			details = append(details, "hazards: "+cyc.Plan.Hazards)
-		}
-		details = append(details, fmt.Sprintf("energy %d", cyc.Plan.Energy), fmt.Sprintf("morale %d", cyc.Plan.Morale))
-		b.WriteString(m.chatContinuation(muted, strings.Join(details, " · ")))
-		if cyc.Review != nil {
-			mark := "[ ] target not completed"
-			if cyc.Review.CompletedTarget {
-				mark = "[x] target completed"
-			}
-			b.WriteString(m.chatLine(muted, "REVIEW", mark))
-			for _, kv := range []struct{ k, v string }{
-				{"noteworthy", cyc.Review.Noteworthy},
-				{"distractions", cyc.Review.Distractions},
-				{"improve", cyc.Review.Improve},
-			} {
-				if kv.v != "" {
-					b.WriteString(m.chatContinuation(muted, kv.k+": "+kv.v))
-				}
+		b.WriteString(m.chatLine(false, "REVIEW", mark))
+		for _, kv := range []struct{ k, v string }{
+			{"noteworthy", cyc.Review.Noteworthy},
+			{"distractions", cyc.Review.Distractions},
+			{"improve", cyc.Review.Improve},
+		} {
+			if kv.v != "" {
+				b.WriteString(m.chatContinuation(false, kv.k+": "+kv.v))
 			}
 		}
 	}
 	return b.String()
-}
-
-// cycleDivider separates consecutive cycles in the feed.
-func (m *Model) cycleDivider() string {
-	return faintStyle.Render(strings.Repeat("─", m.contentWidth())) + "\n"
-}
-
-// isCurrentCycle reports whether cycle n is the one currently driving the UI
-// (the running work/break cycle, or the cycle being planned/reviewed).
-func (m *Model) isCurrentCycle(n int) bool {
-	return m.status.Cycle == n
 }
 
 // cycleHeadline renders "CYCLE N - WORK" (or NEXT/REVIEW/PLANNED/DONE).
@@ -885,8 +848,20 @@ func (m *Model) phaseBar() string {
 	if elapsed < 0 {
 		elapsed = 0
 	}
-	bar := progressBar(elapsed, total, 20)
+	bar := progressBar(elapsed, total, barWidth(total))
 	return style.Render(fmt.Sprintf("%s %s [%s]", label, left, bar)) + "\n\n"
+}
+
+// barWidth is one character per minute of the phase, capped at 60.
+func barWidth(total time.Duration) int {
+	w := int(math.Ceil(total.Minutes()))
+	if w < 1 {
+		w = 1
+	}
+	if w > 60 {
+		w = 60
+	}
+	return w
 }
 
 // chatLine renders a feed message with a fixed-width label gutter. The label

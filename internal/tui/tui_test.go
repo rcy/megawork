@@ -431,7 +431,7 @@ func TestNotesDuringWorkAndLater(t *testing.T) {
 	if m.phase != session.PhaseBreak || m.form == nil {
 		t.Fatalf("phase=%v form=%v, want break with plan form", m.phase, m.form)
 	}
-	if v := m.View(); !strings.Contains(v, "PLAN — CYCLE 2") || !strings.Contains(v, "CYCLE 1 - DONE") || !strings.Contains(v, "first note") {
+	if v := m.View(); !strings.Contains(v, "PLAN — CYCLE 2") || !strings.Contains(v, "first note") {
 		t.Fatalf("next planning view missing note or break phase:\n%s", v)
 	}
 
@@ -632,7 +632,7 @@ func TestEndPhaseKey(t *testing.T) {
 	}
 }
 
-func TestChatFeedScrollsUnderStickyHeader(t *testing.T) {
+func TestFeedShowsOnlyCurrentCycle(t *testing.T) {
 	a, err := app.Open(t.TempDir(), session.DefaultWorkDuration, session.DefaultBreakDuration)
 	if err != nil {
 		t.Fatal(err)
@@ -668,96 +668,38 @@ func TestChatFeedScrollsUnderStickyHeader(t *testing.T) {
 	}
 	m.width, m.height = 80, 14
 
-	checkSticky := func(v string) {
-		t.Helper()
-		for _, want := range []string{"SESSION", "ship the chat ui", "C-p/C-n"} {
-			if !strings.Contains(v, want) {
-				t.Fatalf("sticky header missing %q:\n%s", want, v)
-			}
-		}
-		lines := strings.Split(strings.TrimRight(v, "\n"), "\n")
-		if len(lines) > m.height {
-			t.Fatalf("view has %d lines, want <= %d:\n%s", len(lines), m.height, v)
-		}
-		// Key help is pinned to the last line of the screen.
-		if !strings.Contains(lines[len(lines)-1], "ctrl+c: quit") {
-			t.Fatalf("footer keys not pinned to bottom:\n%s", v)
+	v := m.View()
+	lines := strings.Split(strings.TrimRight(v, "\n"), "\n")
+	for _, want := range []string{"SESSION", "ship the chat ui"} {
+		if !strings.Contains(v, want) {
+			t.Fatalf("sticky header missing %q:\n%s", want, v)
 		}
 	}
-
-	before := m.View()
-	checkSticky(before)
-	// Notes are the first thing in the feed, above the phase bar.
-	if !strings.Contains(before, "NOTES") || !strings.Contains(before, "c1 work: note 1") {
-		t.Fatalf("session notes should be at the top of the feed:\n%s", before)
+	if !strings.Contains(lines[len(lines)-1], "ctrl+c: quit") {
+		t.Fatalf("footer keys not pinned to bottom:\n%s", v)
 	}
 
-	// Down arrow scrolls down one line; C-n does too.
-	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyDown})
-	oneDown := m.View()
-	if oneDown == before {
-		t.Fatal("down arrow did not scroll the feed")
+	body := m.bodyView()
+	if !strings.Contains(body, "NOTES") || !strings.Contains(body, "c1 work: note 1") {
+		t.Fatalf("session notes should be at the top of the feed:\n%s", body)
 	}
-	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlN})
-	after := m.View()
-	checkSticky(after)
-	if after == oneDown {
-		t.Fatal("ctrl+n did not scroll the feed")
+	if !strings.Contains(body, "WORK 10m [") {
+		t.Fatalf("phase bar missing from the feed:\n%s", body)
 	}
-	// Scroll down until both the current cycle and its completed predecessor
-	// are visible, then verify cycles are in reverse order (newest above older).
-	cur := m.View()
-	for i := 0; i < 160 && !(strings.Contains(cur, "CYCLE 10 - WORK") && strings.Contains(cur, "CYCLE 9 - DONE")); i++ {
-		_, _ = m.Update(tea.KeyMsg{Type: tea.KeyDown})
-		cur = m.View()
+	if !strings.Contains(body, "CYCLE 10 - WORK") {
+		t.Fatalf("current cycle missing from the feed:\n%s", body)
 	}
-	checkSticky(cur)
-	if !strings.Contains(cur, "CYCLE 10 - WORK") {
-		t.Fatalf("current cycle headline not found after scrolling:\n%s", cur)
+	if strings.Contains(body, "CYCLE 9") || strings.Contains(body, "CYCLE 1 -") {
+		t.Fatalf("past cycles should not be shown:\n%s", body)
 	}
-	if !strings.Contains(cur, "CYCLE 9 - DONE") {
-		t.Fatalf("completed cycles should read DONE:\n%s", cur)
-	}
-	if strings.Index(cur, "CYCLE 10 -") > strings.Index(cur, "CYCLE 9 -") {
-		t.Fatalf("cycles should be in reverse order:\n%s", cur)
-	}
-	// The phase bar sits between the notes and the cycles.
-	if !strings.Contains(m.bodyView(), "WORK 10m [") {
-		t.Fatalf("phase bar missing from the feed:\n%s", m.bodyView())
-	}
-	if strings.Index(m.bodyView(), "WORK 10m [") > strings.Index(m.bodyView(), "CYCLE 10 -") {
-		t.Fatalf("phase bar should be above the cycles:\n%s", m.bodyView())
-	}
-	if !strings.Contains(cur, strings.Repeat("─", m.contentWidth())) {
-		t.Fatalf("missing divider between cycles:\n%s", cur)
+	if strings.Index(body, "WORK 10m [") > strings.Index(body, "CYCLE 10 -") {
+		t.Fatalf("phase bar should be above the cycle:\n%s", body)
 	}
 
-	// Keep scrolling to the oldest cycle.
-	for i := 0; i < 120 && !strings.Contains(m.View(), "CYCLE 1 - DONE"); i++ {
-		_, _ = m.Update(tea.KeyMsg{Type: tea.KeyDown})
-	}
-	after = m.View()
-	checkSticky(after)
-	if !strings.Contains(after, "CYCLE 1 - DONE") {
-		t.Fatalf("scrolled view should reach cycle 1:\n%s", after)
-	}
-
-	// Up arrow and C-p scroll back toward the top (notes section).
-	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyUp})
-	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlP})
-	for i := 0; i < 200; i++ {
-		_, _ = m.Update(tea.KeyMsg{Type: tea.KeyUp})
-	}
-	checkSticky(m.View())
-	if !strings.Contains(m.View(), "NOTES") {
-		t.Fatalf("up arrow should return to the top notes:\n%s", m.View())
-	}
-
-	// Input (note form) is anchored at the bottom above the key hints even while scrolling.
+	// Input (note form) is anchored at the bottom above the key hints.
 	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}})
 	withInput := m.View()
-	checkSticky(withInput)
-	lines := strings.Split(strings.TrimRight(withInput, "\n"), "\n")
+	lines = strings.Split(strings.TrimRight(withInput, "\n"), "\n")
 	if !strings.Contains(lines[len(lines)-1], "ctrl+c: quit") {
 		t.Fatalf("footer missing with note input:\n%s", withInput)
 	}
@@ -769,11 +711,6 @@ func TestChatFeedScrollsUnderStickyHeader(t *testing.T) {
 	}
 	if !foundNote {
 		t.Fatalf("note input should be pinned near the bottom:\n%s", withInput)
-	}
-	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyDown})
-	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyDown})
-	if !strings.Contains(m.View(), "ADD NOTE") {
-		t.Fatalf("input should stay pinned while scrolling:\n%s", m.View())
 	}
 }
 
@@ -818,17 +755,16 @@ func TestBreakCycleOrdering(t *testing.T) {
 	// reverse order (upcoming cycle 2 above the current cycle 1).
 	iBar := strings.Index(v, "BREAK 20m [")
 	iUpcoming := strings.Index(v, "CYCLE 2 - NEXT")
-	iPast := strings.Index(v, "CYCLE 1 - DONE")
 	if iBar < 0 {
 		t.Fatalf("missing standalone break bar:\n%s", v)
 	}
-	if iUpcoming < 0 || iPast < 0 {
-		t.Fatalf("missing cycle headlines:\n%s", v)
+	if iUpcoming < 0 {
+		t.Fatalf("missing upcoming cycle headline:\n%s", v)
 	}
 	if iBar > iUpcoming {
-		t.Fatalf("break bar should be above the cycles:\n%s", v)
+		t.Fatalf("break bar should be above the cycle:\n%s", v)
 	}
-	if iUpcoming > iPast {
-		t.Fatalf("upcoming cycle should be above past cycles:\n%s", v)
+	if strings.Contains(v, "CYCLE 1 - DONE") {
+		t.Fatalf("past cycle should not be shown:\n%s", v)
 	}
 }
