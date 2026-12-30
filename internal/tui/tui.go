@@ -758,10 +758,8 @@ func (m *Model) bodyView() string {
 // or the break "Up next" line). It is pinned to the bottom above the key hints.
 func (m *Model) inputView() string {
 	if m.notes != nil {
-		var b strings.Builder
-		b.WriteString(sectionStyle.Render("NOTES") + "\n")
-		b.WriteString(m.notes.View())
-		return b.String()
+		// Notes editing renders inline under the cycle header in the feed.
+		return ""
 	}
 	if m.askAnother {
 		var b strings.Builder
@@ -889,7 +887,11 @@ func (m *Model) cycleFeed() string {
 		block.WriteString(m.cycleHeadline(i, cyc) + "\n")
 		active := (st.Phase == session.PhaseWork || st.Phase == session.PhaseReview) && st.Cycle == n ||
 			(st.Phase == session.PhaseBreak && st.Cycle == n+1 && cyc.Review == nil)
-		block.WriteString(notesBlock(cyc.Plan.Notes, !active))
+		if m.notes != nil && n == m.notesCycle() {
+			block.WriteString(m.notes.View() + "\n")
+		} else {
+			block.WriteString(notesBlock(cyc.Plan.Notes, !active))
+		}
 		reviewPending := cyc.Review == nil &&
 			((st.Phase == session.PhaseBreak && st.Cycle == n+1) ||
 				(st.Phase == session.PhaseReview && st.Cycle == n && n == len(m.state.Cycles)))
