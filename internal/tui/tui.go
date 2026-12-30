@@ -58,51 +58,11 @@ func New(a *app.App) *Model {
 		},
 		statusOut: os.Stdout,
 	}
-	m.resolveReview(m.now)
 	m.status = m.state.StatusAt(m.now)
 	m.phase = m.status.Phase
 	m.cycle = m.status.Cycle
-	if m.askAnother {
-		m.form = nil
-	} else {
-		m.form = m.formFor(m.phase)
-	}
+	m.form = m.formFor(m.phase)
 	return m
-}
-
-// resolveReview assumes a finished cycle's review is "done": when the clock
-// enters the break (or the post-break review wait) for an unreviewed cycle, it
-// records the review automatically and, if the cycle quota is exhausted, opens
-// the "start another cycle?" prompt.
-func (m *Model) resolveReview(now time.Time) bool {
-	st := m.state.StatusAt(now)
-	rc := 0
-	switch st.Phase {
-	case session.PhaseBreak:
-		rc = st.Cycle - 1
-	case session.PhaseReview:
-		rc = st.Cycle
-	default:
-		return false
-	}
-	if rc < 1 || rc > len(m.state.Cycles) || m.state.Cycles[rc-1].Review != nil {
-		return false
-	}
-	if err := m.app.Send(session.RecordReview{
-		ID:     m.app.ID(),
-		Cycle:  rc,
-		Review: session.Review{CompletedTarget: true},
-		At:     now,
-	}); err != nil {
-		m.notice = err.Error()
-		return false
-	}
-	m.state = m.app.State()
-	quota := m.state.Prepare.Cycles
-	if quota == 0 || rc >= quota {
-		m.askAnother = true
-	}
-	return true
 }
 
 func (m *Model) Init() tea.Cmd {
@@ -335,7 +295,6 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // phase or cycle changed. ring triggers the bell on automatic transitions.
 func (m *Model) refresh(now time.Time, ring bool) tea.Cmd {
 	m.now = now
-	m.resolveReview(now)
 	m.status = m.state.StatusAt(now)
 	changed := m.status.Phase != m.phase || m.status.Cycle != m.cycle
 	if changed {
@@ -371,6 +330,7 @@ func (m *Model) refresh(now time.Time, ring bool) tea.Cmd {
 func (m *Model) submit() tea.Cmd {
 	at := time.Now()
 	id := m.app.ID()
+	wasReview := m.phase == session.PhaseReview || (m.phase == session.PhaseBreak && m.breakReviewPending())
 	var cmd evoke.Command
 
 	switch m.phase {
@@ -412,11 +372,31 @@ func (m *Model) submit() tea.Cmd {
 			At:    at,
 		}
 	case session.PhaseBreak:
-		cmd = session.PlanCycle{
+		if m.breakReviewPending() {
+			cmd = session.RecordReview{
+				ID:    id,
+				Cycle: m.reviewCycle(),
+				Review: session.Review{
+					CompletedTarget: m.form.boolean(0),
+				},
+				At: at,
+			}
+		} else {
+			cmd = session.PlanCycle{
+				ID:    id,
+				Cycle: len(m.state.Cycles) + 1,
+				Plan:  session.Plan{Target: m.form.text(0)},
+				At:    at,
+			}
+		}
+	case session.PhaseReview:
+		cmd = session.RecordReview{
 			ID:    id,
-			Cycle: len(m.state.Cycles) + 1,
-			Plan:  session.Plan{Target: m.form.text(0)},
-			At:    at,
+			Cycle: m.reviewCycle(),
+			Review: session.Review{
+				CompletedTarget: m.form.boolean(0),
+			},
+			At: at,
 		}
 	case session.PhaseDebrief:
 		cmd = session.RecordDebrief{
@@ -435,6 +415,22 @@ func (m *Model) submit() tea.Cmd {
 		return nil
 	}
 	m.state = m.app.State()
+	if wasReview {
+		reviewed := m.reviewCycle()
+		quota := m.state.Prepare.Cycles
+		if quota > 0 && reviewed < quota {
+			m.askAnother = false
+			m.form = nil
+			cmd := m.refresh(at, false)
+			if m.phase == session.PhaseBreak || m.phase == session.PhasePlan {
+				m.form = m.formFor(m.phase)
+				m.reportStatus()
+			}
+			return cmd
+		}
+		m.askAnother = true
+		m.form = nil
+	}
 	return m.refresh(at, false)
 }
 
@@ -607,6 +603,12 @@ func (m *Model) breakReviewPending() bool {
 	return n >= 1 && n <= len(m.state.Cycles) && m.state.Cycles[n-1].Review == nil
 }
 
+func (m *Model) reviewForm() *form {
+	return newForm([]fieldSpec{
+		{fieldBool, "Done?"},
+	})
+}
+
 func (m *Model) formFor(phase session.Phase) *form {
 	switch phase {
 	case session.PhasePrepare:
@@ -614,12 +616,15 @@ func (m *Model) formFor(phase session.Phase) *form {
 	case session.PhasePlan:
 		return m.planForm()
 	case session.PhaseBreak:
+		if m.breakReviewPending() {
+			return m.reviewForm()
+		}
 		if len(m.state.Cycles) < m.cycle {
 			return m.planForm()
 		}
 		return nil
 	case session.PhaseReview:
-		return nil
+		return m.reviewForm()
 	case session.PhaseDebrief:
 		return newForm([]fieldSpec{
 			{fieldText, "What did I get done this session?"},
@@ -830,7 +835,7 @@ func (m *Model) footerView() string {
 		case session.PhasePrepare:
 			help = "tab/enter: next · shift+tab: back · enter on last field: begin · ctrl+c: quit"
 		case session.PhasePlan:
-			help = "tab/enter: next · shift+tab: back · enter on last field: start cycle · ctrl+c: quit"
+			help = "enter: save plan · ctrl+c: quit"
 		case session.PhaseWork:
 			switch {
 			case m.confirm == "session":
@@ -845,11 +850,13 @@ func (m *Model) footerView() string {
 				help = "q: quit (resume later) · x: end phase · X: end session · n: notes · e: edit plan · E: edit session · ctrl+c: quit"
 			}
 		case session.PhaseReview:
-			help = "tab/enter: next · shift+tab: back · enter on last field: save review and start break · ctrl+c: quit"
+			help = "y/n: yes/no · enter: save review · ctrl+c: quit"
 		case session.PhaseBreak:
 			switch {
+			case m.form != nil && m.breakReviewPending():
+				help = "y/n: yes/no · enter: save review · ctrl+c: quit"
 			case m.form != nil:
-				help = "tab/enter: next · shift+tab: back · enter on last field: save plan · ctrl+c: quit"
+				help = "enter: save plan · ctrl+c: quit"
 			case m.confirm == "session":
 				help = "y/enter: end session · n/esc: cancel"
 			case m.confirm == "phase":
@@ -875,6 +882,10 @@ func (m *Model) cycleFeed() string {
 	var blocks []string
 	st := m.status
 	breakShown := false
+	underBreak := -1
+	if st.Phase == session.PhaseBreak && m.breakReviewPending() {
+		underBreak = m.reviewCycle() - 1
+	}
 	for i, cyc := range m.state.Cycles {
 		n := i + 1
 		// The break precedes the upcoming cycle, so it appears just before it.
@@ -882,28 +893,41 @@ func (m *Model) cycleFeed() string {
 			blocks = append(blocks, m.breakBlock())
 			breakShown = true
 		}
+		if i == underBreak {
+			// The cycle awaiting review is shown under the break until closed off.
+			continue
+		}
 		var block strings.Builder
 		if st.Phase == session.PhaseWork && st.Cycle == n {
 			if bar := m.activePhaseBar(); bar != "" {
 				block.WriteString(bar + "\n")
 			}
 		}
-		block.WriteString(m.cycleHeadline(i, cyc) + "\n")
-		active := (st.Phase == session.PhaseWork || st.Phase == session.PhaseReview) && st.Cycle == n ||
-			(st.Phase == session.PhaseBreak && st.Cycle == n+1 && cyc.Review == nil)
-		if m.notes != nil && n == m.notesCycle() {
-			block.WriteString(m.notes.View() + "\n")
+		reviewHere := (st.Phase == session.PhaseReview && st.Cycle == n && cyc.Review == nil)
+		if reviewHere {
+			block.WriteString(m.reviewQuestionView(i, cyc))
+			block.WriteString(notesBlock(cyc.Plan.Notes, false))
 		} else {
-			block.WriteString(notesBlock(cyc.Plan.Notes, !active))
-		}
-		switch {
-		case st.Phase == session.PhaseReview && st.Cycle == n:
-			block.WriteString(fieldLine("target", cyc.Plan.Target))
+			block.WriteString(m.cycleHeadline(i, cyc) + "\n")
+			active := (st.Phase == session.PhaseWork || st.Phase == session.PhaseReview) && st.Cycle == n ||
+				(st.Phase == session.PhaseBreak && st.Cycle == n+1 && cyc.Review == nil)
+			if m.notes != nil && n == m.notesCycle() {
+				block.WriteString(m.notes.View() + "\n")
+			} else {
+				block.WriteString(notesBlock(cyc.Plan.Notes, !active))
+			}
 		}
 		blocks = append(blocks, strings.TrimRight(block.String(), "\n"))
 	}
 	if st.Phase == session.PhaseBreak && !breakShown {
 		blocks = append(blocks, m.breakBlock())
+	}
+	if underBreak >= 0 && underBreak < len(m.state.Cycles) {
+		cyc := m.state.Cycles[underBreak]
+		var block strings.Builder
+		block.WriteString(m.reviewQuestionView(underBreak, cyc))
+		block.WriteString(notesBlock(cyc.Plan.Notes, false))
+		blocks = append(blocks, strings.TrimRight(block.String(), "\n"))
 	}
 	// Remaining cycles from the session quota are shown as upcoming placeholders.
 	hasPlanPrompt := m.form != nil && (st.Phase == session.PhasePlan ||
@@ -943,7 +967,11 @@ func (m *Model) cycleHeadline(i int, cyc session.Cycle) string {
 	case st.Phase == session.PhaseReview && st.Cycle == n && cyc.Review == nil:
 		return workPhaseStyle.Render(fmt.Sprintf("CYCLE %d: review", n))
 	case cyc.Review != nil:
-		return faintStyle.Render(fmt.Sprintf("CYCLE %d: %s", n, cyc.Plan.Target))
+		mark := "not done"
+		if cyc.Review.CompletedTarget {
+			mark = "done"
+		}
+		return faintStyle.Render(fmt.Sprintf("CYCLE %d: [%s] %s", n, mark, cyc.Plan.Target))
 	case st.Phase == session.PhaseBreak && st.Cycle == n:
 		return faintStyle.Render(fmt.Sprintf("CYCLE %d: [next] %s", n, cyc.Plan.Target))
 	default:
@@ -955,6 +983,18 @@ func (m *Model) cycleHeadline(i int, cyc session.Cycle) string {
 // (e.g. "28m30s").
 func (m *Model) phaseTimeLeft() string {
 	return timeLeft(m.status.PhaseEndsAt.Sub(m.now))
+}
+
+// reviewQuestionView renders the inline review question for a cycle:
+// CYCLE N: did you "target"? yes no
+func (m *Model) reviewQuestionView(i int, cyc session.Cycle) string {
+	checked := m.form != nil && m.form.boolean(0)
+	yesStyle, noStyle := toggleOffStyle, toggleOnStyle
+	if checked {
+		yesStyle, noStyle = toggleOnStyle, toggleOffStyle
+	}
+	return workPhaseStyle.Render(fmt.Sprintf("CYCLE %d: did you %q? ", i+1, cyc.Plan.Target)) +
+		yesStyle.Render("yes") + " " + noStyle.Render("no") + "\n"
 }
 
 // breakBlock renders the break row with the phase bar directly above it.
