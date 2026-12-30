@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/charmbracelet/bubbles/textarea"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/rcy/evoke"
@@ -33,7 +34,7 @@ type Model struct {
 	phase        session.Phase
 	cycle        int
 	form         *form
-	noteForm     *form
+	notes        *textarea.Model
 	editForm     *form
 	editPlanForm *form
 	confirm      string // "", "phase", or "session"
@@ -173,15 +174,17 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, cmd
 		}
-		if m.noteForm != nil {
-			if msg.String() == "esc" {
-				m.noteForm = nil
+		if m.notes != nil {
+			switch msg.String() {
+			case "esc":
+				m.notes.Blur()
+				m.notes = nil
 				return m, nil
+			case "ctrl+s":
+				return m, m.saveNotes()
 			}
-			submitted, cmd := m.noteForm.Update(msg)
-			if submitted {
-				return m, m.submitNote()
-			}
+			tm, cmd := m.notes.Update(msg)
+			*m.notes = tm
 			return m, cmd
 		}
 		switch m.phase {
@@ -203,18 +206,18 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.confirm = "session"
 				return m, nil
 			case "n":
-				m.noteForm = m.newNoteForm()
+				m.openNotes()
 				m.editForm = nil
 				m.editPlanForm = nil
 				return m, nil
 			case "e":
 				m.editPlanForm = m.newEditPlanForm()
-				m.noteForm = nil
+				m.notes = nil
 				m.editForm = nil
 				return m, nil
 			case "E":
 				m.editForm = m.newEditPrepareForm()
-				m.noteForm = nil
+				m.notes = nil
 				m.editPlanForm = nil
 				return m, nil
 			}
@@ -237,18 +240,18 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.confirm = "session"
 				return m, nil
 			case "n":
-				m.noteForm = m.newNoteForm()
+				m.openNotes()
 				m.editForm = nil
 				m.editPlanForm = nil
 				return m, nil
 			case "e":
 				m.editPlanForm = m.newEditPlanForm()
-				m.noteForm = nil
+				m.notes = nil
 				m.editForm = nil
 				return m, nil
 			case "E":
 				m.editForm = m.newEditPrepareForm()
-				m.noteForm = nil
+				m.notes = nil
 				m.editPlanForm = nil
 				return m, nil
 			}
@@ -270,7 +273,7 @@ func (m *Model) refresh(now time.Time, ring bool) tea.Cmd {
 	changed := m.status.Phase != m.phase || m.status.Cycle != m.cycle
 	if changed {
 		prevPhase := m.phase
-		m.noteForm = nil
+		m.notes = nil
 		m.editForm = nil
 		m.editPlanForm = nil
 		m.confirm = ""
@@ -372,8 +375,30 @@ func (m *Model) submit() tea.Cmd {
 	return m.refresh(at, false)
 }
 
-func (m *Model) newNoteForm() *form {
-	return newForm([]fieldSpec{{fieldText, "Note"}})
+func (m *Model) openNotes() {
+	ta := textarea.New()
+	ta.Prompt = ""
+	ta.Placeholder = "session notes…"
+	ta.ShowLineNumbers = false
+	ta.CharLimit = 0
+	ta.SetValue(m.state.Prepare.Notes)
+	ta.SetWidth(m.contentWidth())
+	ta.SetHeight(6)
+	ta.Focus()
+	m.notes = &ta
+}
+
+func (m *Model) saveNotes() tea.Cmd {
+	at := time.Now()
+	text := strings.TrimRight(m.notes.Value(), "\n")
+	if err := m.app.Send(session.EditNotes{ID: m.app.ID(), Text: text, At: at}); err != nil {
+		m.notice = err.Error()
+		return nil
+	}
+	m.notes.Blur()
+	m.notes = nil
+	m.state = m.app.State()
+	return m.refresh(at, false)
 }
 
 func (m *Model) newEditPlanForm() *form {
@@ -458,23 +483,6 @@ func (m *Model) submitEditPrepare() tea.Cmd {
 		return nil
 	}
 	m.editForm = nil
-	m.state = m.app.State()
-	return m.refresh(at, false)
-}
-
-func (m *Model) submitNote() tea.Cmd {
-	at := time.Now()
-	text := m.noteForm.text(0)
-	if text == "" {
-		m.noteForm.errMsg = "note is required"
-		return nil
-	}
-	cmd := session.RecordNote{ID: m.app.ID(), Cycle: m.cycle, Phase: m.phase, Text: text, At: at}
-	if err := m.app.Send(cmd); err != nil {
-		m.noteForm.errMsg = err.Error()
-		return nil
-	}
-	m.noteForm = nil
 	m.state = m.app.State()
 	return m.refresh(at, false)
 }
@@ -591,27 +599,6 @@ func (m *Model) wrapText(s string) string {
 	return strings.Join(lines, "\n")
 }
 
-// sessionNotes returns a flat "NOTES" section listing every note across all
-// cycles, with a muted (cycle phase) provenance tag. Notes belong to the
-// session, not a single cycle, so they live under the session header.
-func (m *Model) sessionNotes() string {
-	var entries []session.Note
-	for _, cyc := range m.state.Cycles {
-		entries = append(entries, cyc.Notes...)
-	}
-	if len(entries) == 0 {
-		return ""
-	}
-	var b strings.Builder
-	b.WriteString(sectionStyle.Render("NOTES") + "\n")
-	for _, n := range entries {
-		tag := fmt.Sprintf("c%d %s", n.Cycle, n.Phase)
-		b.WriteString("  " + faintStyle.Render(tag+": ") + valueStyle.Render(n.Text) + "\n")
-	}
-	b.WriteString(faintStyle.Render(strings.Repeat("─", m.contentWidth())) + "\n")
-	return b.String()
-}
-
 // headerView is the sticky top: session plan (the active phase lives in the
 // feed below and the prompt/form at the top of the scroll area).
 func (m *Model) headerView() string {
@@ -628,12 +615,23 @@ func (m *Model) headerView() string {
 		{"why", m.state.Prepare.Why},
 		{"risks", m.state.Prepare.Risks},
 		{"measurable", m.state.Prepare.Measurable},
-		{"notes", m.state.Prepare.Notes},
 	} {
 		if strings.TrimSpace(kv.v) == "" {
 			continue
 		}
 		b.WriteString(faintStyle.Render("  "+kv.k+": ") + valueStyle.Render(kv.v) + "\n")
+	}
+	// Notes are session-level scratch text; render them multi-line.
+	if notes := strings.TrimRight(m.state.Prepare.Notes, "\n"); strings.TrimSpace(notes) != "" {
+		lines := strings.Split(notes, "\n")
+		if len(lines) == 1 {
+			b.WriteString(faintStyle.Render("  notes: ") + valueStyle.Render(lines[0]) + "\n")
+		} else {
+			b.WriteString(faintStyle.Render("  notes:") + "\n")
+			for _, line := range lines {
+				b.WriteString("    " + valueStyle.Render(line) + "\n")
+			}
+		}
 	}
 	b.WriteString(faintStyle.Render(strings.Repeat("─", m.contentWidth())) + "\n")
 	return b.String()
@@ -644,7 +642,6 @@ func (m *Model) headerView() string {
 // after the notes and before the cycles.
 func (m *Model) bodyView() string {
 	var b strings.Builder
-	b.WriteString(m.sessionNotes())
 	b.WriteString(m.phaseBar())
 	if m.status.Phase == session.PhaseDone {
 		b.WriteString(m.debriefFeed())
@@ -656,6 +653,12 @@ func (m *Model) bodyView() string {
 // inputView renders the active input/composer (form, note, edit, confirmation,
 // or the break "Up next" line). It is pinned to the bottom above the key hints.
 func (m *Model) inputView() string {
+	if m.notes != nil {
+		var b strings.Builder
+		b.WriteString(sectionStyle.Render("NOTES") + "\n")
+		b.WriteString(m.notes.View())
+		return b.String()
+	}
 	var b strings.Builder
 	st := m.status
 
@@ -676,9 +679,6 @@ func (m *Model) inputView() string {
 		} else if m.editForm != nil {
 			b.WriteString(sectionStyle.Render("EDIT SESSION PLAN") + "\n\n")
 			b.WriteString(m.editForm.View())
-		} else if m.noteForm != nil {
-			b.WriteString(sectionStyle.Render(fmt.Sprintf("ADD NOTE — CYCLE %d", st.Cycle)) + "\n\n")
-			b.WriteString(m.noteForm.View())
 		}
 	case session.PhaseReview:
 		b.WriteString(sectionStyle.Render(fmt.Sprintf("REVIEW — CYCLE %d", st.Cycle)) + "\n\n")
@@ -695,9 +695,6 @@ func (m *Model) inputView() string {
 		} else if m.editForm != nil {
 			b.WriteString(sectionStyle.Render("EDIT SESSION PLAN") + "\n\n")
 			b.WriteString(m.editForm.View())
-		} else if m.noteForm != nil {
-			b.WriteString(sectionStyle.Render(fmt.Sprintf("ADD NOTE — CYCLE %d", st.Cycle)) + "\n\n")
-			b.WriteString(m.noteForm.View())
 		} else {
 			b.WriteString(faintStyle.Render(fmt.Sprintf("Up next: work cycle %d", st.Cycle)) + "\n")
 		}
@@ -715,49 +712,49 @@ func (m *Model) footerView() string {
 		b.WriteString(errStyle.Render(m.notice) + "\n")
 	}
 	var help string
-	switch m.phase {
-	case session.PhasePrepare:
-		help = "tab/enter: next · shift+tab: back · enter on last field: begin · ctrl+c: quit"
-	case session.PhasePlan:
-		help = "tab/enter: next · shift+tab: back · enter on last field: start cycle · ctrl+c: quit"
-	case session.PhaseWork:
-		switch {
-		case m.confirm == "session":
-			help = "y/enter: end session · n/esc: cancel"
-		case m.confirm == "phase":
-			help = "y/enter: end phase · n/esc: cancel"
-		case m.editPlanForm != nil:
-			help = "tab/enter: next · shift+tab: back · enter on last field: save plan · esc: cancel · ctrl+c: quit"
-		case m.editForm != nil:
-			help = "tab/enter: next · shift+tab: back · enter on last field: save session · esc: cancel · ctrl+c: quit"
-		case m.noteForm != nil:
-			help = "enter: save note · esc: cancel · ctrl+c: quit"
-		default:
-			help = "q: quit (resume later) · x: end phase · X: end session · n: add note · e: edit plan · E: edit session · ctrl+c: quit"
+	if m.notes != nil {
+		help = "ctrl+s: save · esc: cancel · ctrl+c: quit"
+	} else {
+		switch m.phase {
+		case session.PhasePrepare:
+			help = "tab/enter: next · shift+tab: back · enter on last field: begin · ctrl+c: quit"
+		case session.PhasePlan:
+			help = "tab/enter: next · shift+tab: back · enter on last field: start cycle · ctrl+c: quit"
+		case session.PhaseWork:
+			switch {
+			case m.confirm == "session":
+				help = "y/enter: end session · n/esc: cancel"
+			case m.confirm == "phase":
+				help = "y/enter: end phase · n/esc: cancel"
+			case m.editPlanForm != nil:
+				help = "tab/enter: next · shift+tab: back · enter on last field: save plan · esc: cancel · ctrl+c: quit"
+			case m.editForm != nil:
+				help = "tab/enter: next · shift+tab: back · enter on last field: save session · esc: cancel · ctrl+c: quit"
+			default:
+				help = "q: quit (resume later) · x: end phase · X: end session · n: notes · e: edit plan · E: edit session · ctrl+c: quit"
+			}
+		case session.PhaseReview:
+			help = "tab/enter: next · shift+tab: back · enter on last field: save review and start break · ctrl+c: quit"
+		case session.PhaseBreak:
+			switch {
+			case m.form != nil:
+				help = "tab/enter: next · shift+tab: back · enter on last field: save plan · ctrl+c: quit"
+			case m.confirm == "session":
+				help = "y/enter: end session · n/esc: cancel"
+			case m.confirm == "phase":
+				help = "y/enter: end phase · n/esc: cancel"
+			case m.editPlanForm != nil:
+				help = "tab/enter: next · shift+tab: back · enter on last field: save plan · esc: cancel · ctrl+c: quit"
+			case m.editForm != nil:
+				help = "tab/enter: next · shift+tab: back · enter on last field: save session · esc: cancel · ctrl+c: quit"
+			default:
+				help = "q: quit (resume later) · x: end phase · X: end session · n: notes · e: edit plan · E: edit session · ctrl+c: quit"
+			}
+		case session.PhaseDebrief:
+			help = "tab/enter: next · shift+tab: back · enter on last field: finish · ctrl+c: quit"
+		case session.PhaseDone:
+			help = "q: quit"
 		}
-	case session.PhaseReview:
-		help = "tab/enter: next · shift+tab: back · enter on last field: save review and start break · ctrl+c: quit"
-	case session.PhaseBreak:
-		switch {
-		case m.form != nil:
-			help = "tab/enter: next · shift+tab: back · enter on last field: save plan · ctrl+c: quit"
-		case m.confirm == "session":
-			help = "y/enter: end session · n/esc: cancel"
-		case m.confirm == "phase":
-			help = "y/enter: end phase · n/esc: cancel"
-		case m.editPlanForm != nil:
-			help = "tab/enter: next · shift+tab: back · enter on last field: save plan · esc: cancel · ctrl+c: quit"
-		case m.editForm != nil:
-			help = "tab/enter: next · shift+tab: back · enter on last field: save session · esc: cancel · ctrl+c: quit"
-		case m.noteForm != nil:
-			help = "enter: save note · esc: cancel · ctrl+c: quit"
-		default:
-			help = "q: quit (resume later) · x: end phase · X: end session · n: add note · e: edit plan · E: edit session · ctrl+c: quit"
-		}
-	case session.PhaseDebrief:
-		help = "tab/enter: next · shift+tab: back · enter on last field: finish · ctrl+c: quit"
-	case session.PhaseDone:
-		help = "q: quit"
 	}
 	b.WriteString(helpStyle.Render(help) + "\n")
 	return b.String()

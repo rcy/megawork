@@ -95,6 +95,8 @@ func (s *State) Apply(evt evoke.Event) error {
 			return errors.New("note for unknown cycle")
 		}
 		s.Cycles[i].Notes = append(s.Cycles[i].Notes, Note{Cycle: e.Cycle, Phase: e.Phase, Text: e.Text, At: e.At})
+	case NotesEdited:
+		s.Prepare.Notes = e.Text
 	case PlanEdited:
 		i := e.Cycle - 1
 		if i < 0 || i >= len(s.Cycles) {

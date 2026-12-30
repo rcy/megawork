@@ -379,3 +379,25 @@ func TestEditPlan(t *testing.T) {
 		t.Fatalf("err after end = %v, want ErrSessionEnded", err)
 	}
 }
+
+func TestEditNotes(t *testing.T) {
+	t0 := time.Date(2026, 1, 2, 9, 0, 0, 0, time.UTC)
+	s := New(testID)
+	if _, err := s.HandleCommand(EditNotes{ID: testID, Text: "x", At: t0}); !errors.Is(err, ErrNotPrepared) {
+		t.Fatalf("err before prepare = %v, want ErrNotPrepared", err)
+	}
+	apply(t, s, PrepareSession{ID: testID, Prepare: Prepare{Goal: "g"}, At: t0})
+	apply(t, s, EditNotes{ID: testID, Text: "first line\nsecond line", At: t0.Add(time.Minute)})
+	if got := s.State().Prepare.Notes; got != "first line\nsecond line" {
+		t.Fatalf("notes = %q", got)
+	}
+	// Empty text clears the notes.
+	apply(t, s, EditNotes{ID: testID, Text: "", At: t0.Add(2 * time.Minute)})
+	if got := s.State().Prepare.Notes; got != "" {
+		t.Fatalf("notes after clear = %q", got)
+	}
+	apply(t, s, EndSession{ID: testID, At: t0.Add(3 * time.Minute)})
+	if _, err := s.HandleCommand(EditNotes{ID: testID, Text: "late", At: t0.Add(3 * time.Minute)}); !errors.Is(err, ErrSessionEnded) {
+		t.Fatalf("err after end = %v, want ErrSessionEnded", err)
+	}
+}

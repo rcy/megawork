@@ -82,6 +82,12 @@ type NoteRecorded struct {
 	At    time.Time
 }
 
+// NotesEdited replaces the session's notes field (empty clears them).
+type NotesEdited struct {
+	Text string
+	At   time.Time
+}
+
 type PrepareEdited struct {
 	Prepare Prepare
 	At      time.Time
@@ -144,6 +150,14 @@ type RecordNote struct {
 }
 
 func (c RecordNote) AggregateID() uuid.UUID { return c.ID }
+
+type EditNotes struct {
+	ID   uuid.UUID
+	Text string
+	At   time.Time
+}
+
+func (c EditNotes) AggregateID() uuid.UUID { return c.ID }
 
 type EditPrepare struct {
 	ID      uuid.UUID

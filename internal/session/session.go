@@ -155,6 +155,18 @@ func (s *Session) HandleCommand(cmd evoke.Command) ([]evoke.Event, error) {
 			At:    atOrNow(c.At),
 		}}, nil
 
+	case EditNotes:
+		if !st.Prepared {
+			return nil, ErrNotPrepared
+		}
+		if st.Ended {
+			return nil, ErrSessionEnded
+		}
+		return []evoke.Event{NotesEdited{
+			Text: c.Text,
+			At:   atOrNow(c.At),
+		}}, nil
+
 	case RecordNote:
 		if !st.Prepared {
 			return nil, ErrNotPrepared

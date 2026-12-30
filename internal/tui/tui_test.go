@@ -360,7 +360,7 @@ func TestStatusAndTitleOSC7501(t *testing.T) {
 	}
 }
 
-func TestNotesDuringWorkAndLater(t *testing.T) {
+func TestScratchNotesDuringWorkAndLater(t *testing.T) {
 	work := 10 * time.Second
 	brk := 10 * time.Minute
 	a, err := app.Open(t.TempDir(), work, brk)
@@ -382,40 +382,50 @@ func TestNotesDuringWorkAndLater(t *testing.T) {
 		t.Fatalf("phase = %v, want work", m.phase)
 	}
 
-	// Press n during work, then save a note.
+	// n opens the scratch notes editor.
 	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}})
-	if m.noteForm == nil {
-		t.Fatal("expected note form after pressing n")
+	if m.notes == nil {
+		t.Fatal("expected notes editor after pressing n")
 	}
-	m.noteForm.fields[0].input.SetValue("first note")
-	// Empty notes are rejected.
-	pending := m.noteForm
-	m.noteForm.fields[0].input.SetValue("")
-	m.submitNote()
-	if m.noteForm != pending || m.noteForm.errMsg == "" {
-		t.Fatal("expected empty note to be rejected")
+	m.notes.SetValue("first line\nsecond line")
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
+	if m.notes != nil {
+		t.Fatal("expected notes editor to close after save")
 	}
-	m.noteForm.fields[0].input.SetValue("first note")
-	m.submitNote()
-	if m.noteForm != nil {
-		t.Fatal("expected note form to close after save")
+	if m.state.Prepare.Notes != "first line\nsecond line" {
+		t.Fatalf("notes = %q", m.state.Prepare.Notes)
 	}
-	if got := m.state.Cycles[0].Notes; len(got) != 1 || got[0].Text != "first note" {
-		t.Fatalf("notes = %+v", got)
-	}
-	// Notes are visible while working.
-	if v := m.View(); !strings.Contains(v, "CYCLE 1 - WORK") || !strings.Contains(v, "NOTES") || !strings.Contains(v, "first note") {
-		t.Fatalf("work view missing note:\n%s", v)
+	if v := m.View(); !strings.Contains(v, "notes:") || !strings.Contains(v, "first line") || !strings.Contains(v, "second line") {
+		t.Fatalf("work view missing notes:\n%s", v)
 	}
 
-	// Esc cancels a pending note.
+	// esc cancels edits without changing the notes.
 	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}})
+	m.notes.SetValue("discard")
 	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
-	if m.noteForm != nil {
-		t.Fatal("expected esc to cancel note form")
+	if m.notes != nil {
+		t.Fatal("expected esc to close notes editor")
+	}
+	if m.state.Prepare.Notes != "first line\nsecond line" {
+		t.Fatalf("cancel should not change notes: %q", m.state.Prepare.Notes)
 	}
 
-	// Work expires -> review shows the notes.
+	// Erasing all text clears the notes.
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}})
+	m.notes.SetValue("")
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
+	if m.state.Prepare.Notes != "" {
+		t.Fatalf("notes should be cleared, got %q", m.state.Prepare.Notes)
+	}
+	if strings.Contains(m.View(), "notes:") {
+		t.Fatalf("empty notes should not be shown:\n%s", m.View())
+	}
+
+	// Re-add and confirm it persists into later phases.
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}})
+	m.notes.SetValue("first note")
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
+
 	m.refresh(time.Now().Add(work+time.Second), false)
 	if m.phase != session.PhaseReview {
 		t.Fatalf("phase = %v, want review", m.phase)
@@ -424,37 +434,28 @@ func TestNotesDuringWorkAndLater(t *testing.T) {
 		t.Fatalf("review view missing note:\n%s", v)
 	}
 
-	// Saving review starts the break with the next cycle's plan form, which
-	// should show the notes from the cycle that just ended.
 	m.form.fields[0].checked = true
 	m.submit()
 	if m.phase != session.PhaseBreak || m.form == nil {
 		t.Fatalf("phase=%v form=%v, want break with plan form", m.phase, m.form)
 	}
-	if v := m.View(); !strings.Contains(v, "PLAN — CYCLE 2") || !strings.Contains(v, "first note") {
-		t.Fatalf("next planning view missing note or break phase:\n%s", v)
+	if v := m.View(); !strings.Contains(v, "first note") {
+		t.Fatalf("break view missing note:\n%s", v)
 	}
 
-	// Save the next plan so the break timer is alone on screen, then end.
 	m.form.fields[0].input.SetValue("next")
 	m.form.fields[3].input.SetValue("5")
 	m.form.fields[4].input.SetValue("5")
 	m.submit()
-	if m.form != nil {
-		t.Fatal("expected plan form to close")
-	}
-
-	// End session -> debrief lists all notes.
 	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'X'}})
 	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
 	if m.phase != session.PhaseDebrief {
 		t.Fatalf("phase = %v, want debrief", m.phase)
 	}
-	if v := m.View(); !strings.Contains(v, "NOTE") || !strings.Contains(v, "first note") {
+	if v := m.View(); !strings.Contains(v, "first note") {
 		t.Fatalf("debrief view missing note:\n%s", v)
 	}
 
-	// Done summary still shows the notes.
 	m.form.fields[0].input.SetValue("done")
 	m.submit()
 	if m.phase != session.PhaseDone {
@@ -644,11 +645,11 @@ func TestFeedShowsOnlyCurrentCycle(t *testing.T) {
 	m.bell = func(string) {}
 	m.statusOut = io.Discard
 	m.state.Prepare.Goal = "ship the chat ui"
+	m.state.Prepare.Notes = "note 1\nnote 2"
 	var cycles []session.Cycle
 	for i := 0; i < 10; i++ {
 		cyc := session.Cycle{
-			Plan:  session.Plan{Target: fmt.Sprintf("target %d", i+1), Energy: 5, Morale: 5},
-			Notes: []session.Note{{Cycle: i + 1, Phase: session.PhaseWork, Text: fmt.Sprintf("note %d", i+1), At: now}},
+			Plan: session.Plan{Target: fmt.Sprintf("target %d", i+1), Energy: 5, Morale: 5},
 		}
 		if i < 9 {
 			cyc.Review = &session.Review{CompletedTarget: true}
@@ -680,31 +681,32 @@ func TestFeedShowsOnlyCurrentCycle(t *testing.T) {
 	}
 
 	body := m.bodyView()
-	if !strings.Contains(body, "NOTES") || !strings.Contains(body, "c1 work: note 1") {
-		t.Fatalf("session notes should be at the top of the feed:\n%s", body)
-	}
 	if !strings.Contains(body, "CYCLE 10 - WORK 10m [") {
 		t.Fatalf("current cycle with bar missing from the feed:\n%s", body)
 	}
 	if strings.Contains(body, "CYCLE 9") || strings.Contains(body, "CYCLE 1 -") {
 		t.Fatalf("past cycles should not be shown:\n%s", body)
 	}
+	// Notes render in the session header, not in the cycle feed.
+	if !strings.Contains(m.headerView(), "notes:") || !strings.Contains(m.headerView(), "note 1") || !strings.Contains(m.headerView(), "note 2") {
+		t.Fatalf("scratch notes missing from the session header:\n%s", m.headerView())
+	}
+	if strings.Contains(body, "notes:") {
+		t.Fatalf("notes should not be in the cycle feed:\n%s", body)
+	}
 
-	// Input (note form) is anchored at the bottom above the key hints.
+	// Pressing n opens the notes editor, anchored above the key hints.
 	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}})
+	if m.notes == nil {
+		t.Fatal("expected notes editor after pressing n")
+	}
 	withInput := m.View()
 	lines = strings.Split(strings.TrimRight(withInput, "\n"), "\n")
 	if !strings.Contains(lines[len(lines)-1], "ctrl+c: quit") {
-		t.Fatalf("footer missing with note input:\n%s", withInput)
+		t.Fatalf("footer missing with notes editor:\n%s", withInput)
 	}
-	foundNote := false
-	for _, line := range lines[max(0, len(lines)-8):] {
-		if strings.Contains(line, "ADD NOTE") {
-			foundNote = true
-		}
-	}
-	if !foundNote {
-		t.Fatalf("note input should be pinned near the bottom:\n%s", withInput)
+	if !strings.Contains(withInput, "note 1") {
+		t.Fatalf("notes editor should be prefilled:\n%s", withInput)
 	}
 }
 
