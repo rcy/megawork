@@ -405,3 +405,33 @@ func TestEditNotes(t *testing.T) {
 		t.Fatalf("err after end = %v, want ErrSessionEnded", err)
 	}
 }
+
+func TestEstimatedFinish(t *testing.T) {
+	t0 := time.Date(2026, 1, 2, 9, 0, 0, 0, time.UTC)
+	s := prepared(t, t0)
+	apply(t, s, EditPrepare{ID: testID, Prepare: Prepare{Goal: "g", Cycles: 3}, At: t0})
+	// Before any plan, estimate from now: 3 cycles of work+break.
+	if got, want := s.State().EstimatedFinish(t0), t0.Add(3*(DefaultWorkDuration+DefaultBreakDuration)); !got.Equal(want) {
+		t.Fatalf("estimated finish before plan = %v, want %v", got, want)
+	}
+	planAt := t0.Add(time.Minute)
+	apply(t, s, PlanCycle{ID: testID, Cycle: 1, Plan: Plan{Target: "x"}, At: planAt})
+	base := planAt.Add(3*DefaultWorkDuration + 3*DefaultBreakDuration)
+	if got := s.State().EstimatedFinish(planAt); !got.Equal(base) {
+		t.Fatalf("estimated finish = %v, want %v", got, base)
+	}
+	// Shortening work pulls the estimate earlier.
+	shortWork := planAt.Add(5 * time.Minute)
+	apply(t, s, EndPhase{ID: testID, Cycle: 1, At: shortWork})
+	want := shortWork.Add(3*DefaultBreakDuration + 2*DefaultWorkDuration)
+	if got := s.State().EstimatedFinish(shortWork); !got.Equal(want) {
+		t.Fatalf("after short work = %v, want %v", got, want)
+	}
+	// Shortening the break pulls it earlier again.
+	shortBreak := shortWork.Add(2 * time.Minute)
+	apply(t, s, EndPhase{ID: testID, Cycle: 2, At: shortBreak})
+	want = shortBreak.Add(2 * (DefaultWorkDuration + DefaultBreakDuration))
+	if got := s.State().EstimatedFinish(shortBreak); !got.Equal(want) {
+		t.Fatalf("after short break = %v, want %v", got, want)
+	}
+}

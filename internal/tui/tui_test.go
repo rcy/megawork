@@ -825,8 +825,8 @@ func TestSessionCycleQuota(t *testing.T) {
 		t.Fatalf("cycles = %d, want 2", got)
 	}
 	// All planned cycles are shown as upcoming placeholders before they're planned.
-	if v := m.View(); !strings.Contains(v, "CYCLE 1: [plan]") || !strings.Contains(v, "CYCLE 2: []") {
-		t.Fatalf("upcoming placeholders/plan prompt missing:\n%s", v)
+	if v := m.View(); !strings.Contains(v, "CYCLE 1: [plan]") || !strings.Contains(v, "CYCLE 2: []") || !strings.Contains(v, "finish: ") {
+		t.Fatalf("upcoming placeholders/plan prompt/finish missing:\n%s", v)
 	}
 
 	m.form.fields[0].input.SetValue("cycle 1")

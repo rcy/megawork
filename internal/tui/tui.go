@@ -862,6 +862,9 @@ func (m *Model) cycleFeed() string {
 			blocks = append(blocks, faintStyle.Render(fmt.Sprintf("CYCLE %d: []", n)))
 		}
 	}
+	if finish := m.state.EstimatedFinish(m.now); !finish.IsZero() {
+		blocks = append(blocks, faintStyle.Render("finish: "+finish.Local().Format("3:04pm")))
+	}
 	if len(blocks) == 0 {
 		return ""
 	}

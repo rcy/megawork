@@ -162,6 +162,29 @@ func (s State) breakEndAt(i int) time.Time {
 	return end
 }
 
+// EstimatedFinish estimates when all quota cycles (work + following break)
+// will complete, using the fixed schedule and any already-shortened work or
+// break phases. Returns the zero time if the session has no cycle quota.
+func (s State) EstimatedFinish(now time.Time) time.Time {
+	quota := s.Prepare.Cycles
+	if quota <= 0 {
+		return time.Time{}
+	}
+	k := len(s.Cycles)
+	if k == 0 {
+		return now.Add(time.Duration(quota) * (s.WorkDuration + s.BreakDuration))
+	}
+	total := quota
+	if k > total {
+		total = k
+	}
+	finish := s.breakEndAt(k - 1)
+	if total > k {
+		finish = finish.Add(time.Duration(total-k) * (s.WorkDuration + s.BreakDuration))
+	}
+	return finish
+}
+
 // Status is the time-dependent view of the session at a given instant.
 type Status struct {
 	Phase         Phase
