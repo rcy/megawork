@@ -38,10 +38,13 @@ type Review struct {
 	Improve         string // Things to improve for next cycle?
 }
 
-// Note is a free-form note captured while a cycle is running.
+// Note is a free-form note captured while a cycle is running. Cycle and Phase
+// record where it came from; the note belongs to the session as a whole.
 type Note struct {
-	Text string
-	At   time.Time
+	Cycle int
+	Phase Phase
+	Text  string
+	At    time.Time
 }
 
 // Debrief holds the answers to the session-level DEBRIEF sheet.
@@ -74,6 +77,7 @@ type ReviewRecorded struct {
 
 type NoteRecorded struct {
 	Cycle int // 1-based
+	Phase Phase
 	Text  string
 	At    time.Time
 }
@@ -134,6 +138,7 @@ func (c RecordReview) AggregateID() uuid.UUID { return c.ID }
 type RecordNote struct {
 	ID    uuid.UUID
 	Cycle int
+	Phase Phase
 	Text  string
 	At    time.Time
 }

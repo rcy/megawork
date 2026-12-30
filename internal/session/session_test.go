@@ -78,8 +78,8 @@ func TestFlowThroughPhases(t *testing.T) {
 	st = s.State()
 
 	status = st.StatusAt(reviewAt.Add(5 * time.Minute))
-	if status.Phase != PhaseBreak || status.Cycle != 1 {
-		t.Fatalf("in break = %+v, want break cycle 1", status)
+	if status.Phase != PhaseBreak || status.Cycle != 2 {
+		t.Fatalf("in break = %+v, want break before cycle 2", status)
 	}
 	if want := reviewAt.Add(DefaultBreakDuration); !status.PhaseEndsAt.Equal(want) {
 		t.Fatalf("break ends at %v, want %v", status.PhaseEndsAt, want)
@@ -90,8 +90,8 @@ func TestFlowThroughPhases(t *testing.T) {
 	st = s.State()
 
 	status = st.StatusAt(planAt2.Add(time.Minute))
-	if status.Phase != PhaseBreak || status.Cycle != 1 {
-		t.Fatalf("during break after planning cycle 2 = %+v, want break cycle 1", status)
+	if status.Phase != PhaseBreak || status.Cycle != 2 {
+		t.Fatalf("during break after planning cycle 2 = %+v, want break before cycle 2", status)
 	}
 
 	breakEnd := reviewAt.Add(DefaultBreakDuration)
@@ -328,7 +328,7 @@ func TestEndPhaseEarly(t *testing.T) {
 	plan2At := reviewAt.Add(time.Minute)
 	apply(t, s, PlanCycle{ID: testID, Cycle: 2, Plan: Plan{Target: "y", Energy: 5, Morale: 5}, At: plan2At})
 	endBreak := reviewAt.Add(2 * time.Minute)
-	apply(t, s, EndPhase{ID: testID, Cycle: 1, At: endBreak})
+	apply(t, s, EndPhase{ID: testID, Cycle: 2, At: endBreak})
 	status := s.State().StatusAt(endBreak)
 	if status.Phase != PhaseWork || status.Cycle != 2 {
 		t.Fatalf("after early break end = %+v, want work cycle 2", status)
@@ -345,7 +345,7 @@ func TestEndPhaseEarly(t *testing.T) {
 	}
 	review2At := endBreak.Add(2 * time.Minute)
 	apply(t, s, RecordReview{ID: testID, Cycle: 2, Review: Review{}, At: review2At})
-	apply(t, s, EndPhase{ID: testID, Cycle: 2, At: review2At.Add(time.Minute)})
+	apply(t, s, EndPhase{ID: testID, Cycle: 3, At: review2At.Add(time.Minute)})
 	if got := s.State().StatusAt(review2At.Add(time.Minute)); got.Phase != PhasePlan || got.Cycle != 3 {
 		t.Fatalf("after early break end without plan = %+v, want plan cycle 3", got)
 	}

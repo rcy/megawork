@@ -286,7 +286,7 @@ func (m *Model) refresh(now time.Time, ring bool) tea.Cmd {
 		m.confirm = ""
 		m.scroll = 0
 		keepForm := m.form != nil && prevPhase == session.PhaseBreak &&
-			m.status.Phase == session.PhasePlan && m.status.Cycle == m.cycle+1
+			m.status.Phase == session.PhasePlan && m.status.Cycle == m.cycle
 		m.phase = m.status.Phase
 		m.cycle = m.status.Cycle
 		if !keepForm {
@@ -296,7 +296,7 @@ func (m *Model) refresh(now time.Time, ring bool) tea.Cmd {
 			go m.bell("Frog")
 		}
 	}
-	if m.phase == session.PhaseBreak && m.form != nil && len(m.state.Cycles) > m.cycle {
+	if m.phase == session.PhaseBreak && m.form != nil && len(m.state.Cycles) >= m.cycle {
 		m.form = nil
 	}
 	m.reportStatus()
@@ -480,7 +480,7 @@ func (m *Model) submitNote() tea.Cmd {
 		m.noteForm.errMsg = "note is required"
 		return nil
 	}
-	cmd := session.RecordNote{ID: m.app.ID(), Cycle: m.cycle, Text: text, At: at}
+	cmd := session.RecordNote{ID: m.app.ID(), Cycle: m.cycle, Phase: m.phase, Text: text, At: at}
 	if err := m.app.Send(cmd); err != nil {
 		m.noteForm.errMsg = err.Error()
 		return nil
@@ -517,7 +517,7 @@ func (m *Model) formFor(phase session.Phase) *form {
 	case session.PhasePlan:
 		return m.planForm()
 	case session.PhaseBreak:
-		if len(m.state.Cycles) == m.cycle {
+		if len(m.state.Cycles) < m.cycle {
 			return m.planForm()
 		}
 		return nil
@@ -610,6 +610,27 @@ func (m *Model) wrapText(s string) string {
 	return strings.Join(lines, "\n")
 }
 
+// sessionNotes returns a flat "NOTES" section listing every note across all
+// cycles, with a muted (cycle phase) provenance tag. Notes belong to the
+// session, not a single cycle, so they live under the session header.
+func (m *Model) sessionNotes() string {
+	var entries []session.Note
+	for _, cyc := range m.state.Cycles {
+		entries = append(entries, cyc.Notes...)
+	}
+	if len(entries) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString(sectionStyle.Render("NOTES") + "\n")
+	for _, n := range entries {
+		tag := fmt.Sprintf("c%d %s", n.Cycle, n.Phase)
+		b.WriteString("  " + faintStyle.Render(tag+": ") + valueStyle.Render(n.Text) + "\n")
+	}
+	b.WriteString(faintStyle.Render(strings.Repeat("─", m.contentWidth())) + "\n")
+	return b.String()
+}
+
 // headerView is the sticky top: session plan (the active phase lives in the
 // feed below and the prompt/form at the top of the scroll area).
 func (m *Model) headerView() string {
@@ -634,7 +655,6 @@ func (m *Model) headerView() string {
 		}
 		b.WriteString(faintStyle.Render("  "+kv.k+": ") + valueStyle.Render(kv.v) + "\n")
 	}
-
 	suffix := "  ↑/↓ · C-p/C-n: scroll"
 	dashes := m.contentWidth() - ansi.StringWidth(suffix)
 	if dashes < 1 {
@@ -644,13 +664,18 @@ func (m *Model) headerView() string {
 	return b.String()
 }
 
-// bodyView renders the scrollable cycle feed (reverse chronological). On the
-// done screen the debrief (the newest entry) comes before the cycles.
+// bodyView renders the scrollable feed: the session-level notes list first,
+// then cycles (reverse chronological). On the done screen the debrief comes
+// after the notes and before the cycles.
 func (m *Model) bodyView() string {
+	var b strings.Builder
+	b.WriteString(m.phaseBar())
+	b.WriteString(m.sessionNotes())
 	if m.status.Phase == session.PhaseDone {
-		return m.debriefFeed() + m.cycleFeed()
+		b.WriteString(m.debriefFeed())
 	}
-	return m.cycleFeed()
+	b.WriteString(m.cycleFeed())
+	return b.String()
 }
 
 // inputView renders the active input/composer (form, note, edit, confirmation,
@@ -685,7 +710,7 @@ func (m *Model) inputView() string {
 		b.WriteString(m.form.View())
 	case session.PhaseBreak:
 		if m.form != nil {
-			b.WriteString(sectionStyle.Render(fmt.Sprintf("PLAN — CYCLE %d", st.Cycle+1)) + "\n\n")
+			b.WriteString(sectionStyle.Render(fmt.Sprintf("PLAN — CYCLE %d", st.Cycle)) + "\n\n")
 			b.WriteString(m.form.View())
 		} else if m.confirm != "" {
 			b.WriteString(m.confirmBox())
@@ -699,7 +724,7 @@ func (m *Model) inputView() string {
 			b.WriteString(sectionStyle.Render(fmt.Sprintf("ADD NOTE — CYCLE %d", st.Cycle)) + "\n\n")
 			b.WriteString(m.noteForm.View())
 		} else {
-			b.WriteString(faintStyle.Render(fmt.Sprintf("Up next: work cycle %d", st.Cycle+1)) + "\n")
+			b.WriteString(faintStyle.Render(fmt.Sprintf("Up next: work cycle %d", st.Cycle)) + "\n")
 		}
 	case session.PhaseDebrief:
 		b.WriteString(sectionStyle.Render("DEBRIEF") + "\n\n")
@@ -787,9 +812,6 @@ func (m *Model) cycleFeed() string {
 		}
 		details = append(details, fmt.Sprintf("energy %d", cyc.Plan.Energy), fmt.Sprintf("morale %d", cyc.Plan.Morale))
 		b.WriteString(m.chatContinuation(muted, strings.Join(details, " · ")))
-		for _, note := range cyc.Notes {
-			b.WriteString(m.chatLine(muted, "NOTE", "• "+note.Text))
-		}
 		if cyc.Review != nil {
 			mark := "[ ] target not completed"
 			if cyc.Review.CompletedTarget {
@@ -825,15 +847,11 @@ func (m *Model) isCurrentCycle(n int) bool {
 func (m *Model) cycleHeadline(i int, cyc session.Cycle) string {
 	n := i + 1
 	st := m.status
-	timed := func(label string, phase session.Phase) string {
-		left := minutesLeft(st.PhaseEndsAt.Sub(m.now))
-		return fmt.Sprintf("CYCLE %d - %s - %s [%s]", n, label, left, m.phaseProgress(st, phase))
-	}
 	switch {
 	case st.Phase == session.PhaseWork && st.Cycle == n:
-		return workPhaseStyle.Render(timed("WORK", session.PhaseWork))
+		return workPhaseStyle.Render(fmt.Sprintf("CYCLE %d - WORK", n))
 	case st.Phase == session.PhaseBreak && st.Cycle == n:
-		return breakPhaseStyle.Render(timed("BREAK", session.PhaseBreak))
+		return breakPhaseStyle.Render(fmt.Sprintf("CYCLE %d - BREAK", n))
 	case st.Phase == session.PhaseReview && st.Cycle == n && cyc.Review == nil:
 		return workPhaseStyle.Render(fmt.Sprintf("CYCLE %d - REVIEW", n))
 	case cyc.Review != nil:
@@ -843,20 +861,32 @@ func (m *Model) cycleHeadline(i int, cyc session.Cycle) string {
 	}
 }
 
-func (m *Model) phaseProgress(st session.Status, phase session.Phase) string {
+// phaseBar renders the current work/break countdown as a standalone bar above
+// the cycle list (empty outside work/break).
+func (m *Model) phaseBar() string {
+	st := m.status
+	if st.Phase != session.PhaseWork && st.Phase != session.PhaseBreak {
+		return ""
+	}
 	remaining := st.PhaseEndsAt.Sub(m.now)
 	if remaining < 0 {
 		remaining = 0
 	}
+	left := minutesLeft(remaining)
 	total := st.WorkDuration
-	if phase == session.PhaseBreak {
+	label := "WORK"
+	style := workPhaseStyle
+	if st.Phase == session.PhaseBreak {
 		total = st.BreakDuration
+		label = "BREAK"
+		style = breakPhaseStyle
 	}
 	elapsed := total - remaining
 	if elapsed < 0 {
 		elapsed = 0
 	}
-	return progressBar(elapsed, total, 12)
+	bar := progressBar(elapsed, total, 20)
+	return style.Render(fmt.Sprintf("%s %s [%s]", label, left, bar)) + "\n\n"
 }
 
 // chatLine renders a feed message with a fixed-width label gutter. The label

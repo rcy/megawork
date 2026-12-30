@@ -94,7 +94,7 @@ func (s *State) Apply(evt evoke.Event) error {
 		if i < 0 || i >= len(s.Cycles) {
 			return errors.New("note for unknown cycle")
 		}
-		s.Cycles[i].Notes = append(s.Cycles[i].Notes, Note{Text: e.Text, At: e.At})
+		s.Cycles[i].Notes = append(s.Cycles[i].Notes, Note{Cycle: e.Cycle, Phase: e.Phase, Text: e.Text, At: e.At})
 	case PlanEdited:
 		i := e.Cycle - 1
 		if i < 0 || i >= len(s.Cycles) {
@@ -143,7 +143,7 @@ func breakEndAt(cyc Cycle, breakDuration time.Duration) time.Time {
 // Status is the time-dependent view of the session at a given instant.
 type Status struct {
 	Phase         Phase
-	Cycle         int       // 1-based for Plan/Work/Review/Break; the cycle being planned or running
+	Cycle         int       // 1-based; the cycle being planned/worked/reviewed, or (for break) the upcoming cycle the break precedes
 	PhaseEndsAt   time.Time // Work or Break: when the timer runs out
 	WorkDuration  time.Duration
 	BreakDuration time.Duration
@@ -181,7 +181,7 @@ func (s State) StatusAt(now time.Time) Status {
 			breakEnd = breakEndAt(s.Cycles[n-2], s.BreakDuration)
 			if now.Before(breakEnd) {
 				st.Phase = PhaseBreak
-				st.Cycle = n - 1
+				st.Cycle = n
 				st.PhaseEndsAt = breakEnd
 				return st
 			}
@@ -208,7 +208,7 @@ func (s State) StatusAt(now time.Time) Status {
 	breakEnd := breakEndAt(last, s.BreakDuration)
 	if now.Before(breakEnd) {
 		st.Phase = PhaseBreak
-		st.Cycle = n
+		st.Cycle = n + 1
 		st.PhaseEndsAt = breakEnd
 		return st
 	}

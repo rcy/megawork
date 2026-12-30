@@ -170,6 +170,7 @@ func (s *Session) HandleCommand(cmd evoke.Command) ([]evoke.Event, error) {
 		}
 		return []evoke.Event{NoteRecorded{
 			Cycle: c.Cycle,
+			Phase: c.Phase,
 			Text:  c.Text,
 			At:    atOrNow(c.At),
 		}}, nil
@@ -184,11 +185,18 @@ func (s *Session) HandleCommand(cmd evoke.Command) ([]evoke.Event, error) {
 		at := atOrNow(c.At)
 		status := st.StatusAt(at)
 		switch status.Phase {
-		case PhaseWork, PhaseBreak:
+		case PhaseWork:
 			if c.Cycle != status.Cycle {
 				return nil, fmt.Errorf("cannot end phase of cycle %d: currently cycle %d", c.Cycle, status.Cycle)
 			}
 			return []evoke.Event{PhaseEnded{Cycle: status.Cycle, At: at}}, nil
+		case PhaseBreak:
+			// The break precedes the upcoming cycle (status.Cycle), but its end
+			// is recorded on the reviewed cycle that came before it.
+			if c.Cycle != status.Cycle {
+				return nil, fmt.Errorf("cannot end break before cycle %d: currently break before cycle %d", c.Cycle, status.Cycle)
+			}
+			return []evoke.Event{PhaseEnded{Cycle: status.Cycle - 1, At: at}}, nil
 		default:
 			return nil, errors.New("no running work or break phase to end")
 		}
