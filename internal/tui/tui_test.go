@@ -124,6 +124,10 @@ func TestFullCycleFlow(t *testing.T) {
 	if reviewForm.errMsg != "" || m.phase != session.PhaseBreak || m.cycle != 2 {
 		t.Fatalf("after review 1: err=%q phase=%v cycle=%d", reviewForm.errMsg, m.phase, m.cycle)
 	}
+	if !m.askAnother || m.form != nil {
+		t.Fatalf("expected another-cycle prompt after review (ask=%v form=%v)", m.askAnother, m.form)
+	}
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
 	if m.form == nil {
 		t.Fatal("expected plan form at the start of the break")
 	}
@@ -142,7 +146,7 @@ func TestFullCycleFlow(t *testing.T) {
 	view()
 
 	// Break runs out -> straight to work cycle 2
-	m.refresh(time.Now().Add(brk+100*time.Millisecond), false)
+	m.refresh(time.Now().Add(work+brk+100*time.Millisecond), false)
 	if m.phase != session.PhaseWork || m.cycle != 2 {
 		t.Fatalf("after break: phase=%v cycle=%d, want work cycle 2", m.phase, m.cycle)
 	}
@@ -191,13 +195,17 @@ func TestPlanFormPreservedWhenBreakEnds(t *testing.T) {
 	}
 	m.form.fields[0].checked = true
 	m.submit()
-	if m.phase != session.PhaseBreak || m.form == nil {
-		t.Fatalf("phase=%v form=%v, want break plan form", m.phase, m.form)
+	if m.phase != session.PhaseBreak || !m.askAnother {
+		t.Fatalf("phase=%v ask=%v, want ask after review", m.phase, m.askAnother)
+	}
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+	if m.form == nil {
+		t.Fatal("expected plan form after accepting another cycle")
 	}
 
 	m.form.fields[0].input.SetValue("draft plan")
 	form := m.form
-	m.refresh(time.Now().Add(brk+time.Second), false)
+	m.refresh(time.Now().Add(work+brk+time.Second), false)
 	if m.phase != session.PhasePlan || m.cycle != 2 {
 		t.Fatalf("phase=%v cycle=%d, want plan cycle 2", m.phase, m.cycle)
 	}
@@ -235,8 +243,8 @@ func TestResumeMidWork(t *testing.T) {
 	}
 	m2 := New(b)
 	m2.bell = func(string) {}
-	if m2.phase != session.PhaseReview || m2.cycle != 1 {
-		t.Fatalf("resumed phase=%v cycle=%d, want review cycle 1", m2.phase, m2.cycle)
+	if m2.phase != session.PhaseBreak || m2.cycle != 2 {
+		t.Fatalf("resumed phase=%v cycle=%d, want break before cycle 2", m2.phase, m2.cycle)
 	}
 }
 
@@ -310,18 +318,19 @@ func TestStatusAndTitleOSC7501(t *testing.T) {
 		t.Fatalf("after work expiry = %q, want %q", got, want)
 	}
 
-	// Review -> break with next plan form is still blocked.
+	// Review -> break prompts to start another cycle; still blocked.
 	m.form.fields[0].checked = true
 	m.submit()
 	want += oscStatus("blocked", "plan next cycle") + oscTitle("break")
 	if got := out.String(); got != want {
 		t.Fatalf("after review = %q, want %q", got, want)
 	}
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
 
 	// Planning next cycle during break leaves the timer running -> working.
 	m.form.fields[0].input.SetValue("next")
 	m.submit()
-	want += oscStatus("working", "break 10m left") + oscTitle("10m break")
+	want += oscStatus("working", "break 40m left") + oscTitle("40m break")
 	if got := out.String(); got != want {
 		t.Fatalf("after plan during break = %q, want %q", got, want)
 	}
@@ -410,17 +419,21 @@ func TestScratchNotesDuringWorkAndLater(t *testing.T) {
 	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
 
 	m.refresh(time.Now().Add(work+time.Second), false)
-	if m.phase != session.PhaseReview {
-		t.Fatalf("phase = %v, want review", m.phase)
+	if m.phase != session.PhaseBreak {
+		t.Fatalf("phase = %v, want break", m.phase)
 	}
 	if v := m.View(); !strings.Contains(v, "first note") {
-		t.Fatalf("review view missing note:\n%s", v)
+		t.Fatalf("break view missing note:\n%s", v)
 	}
 
 	m.form.fields[0].checked = true
 	m.submit()
-	if m.phase != session.PhaseBreak || m.form == nil {
-		t.Fatalf("phase=%v form=%v, want break with plan form", m.phase, m.form)
+	if m.phase != session.PhaseBreak || !m.askAnother {
+		t.Fatalf("phase=%v ask=%v, want ask after review", m.phase, m.askAnother)
+	}
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+	if m.form == nil {
+		t.Fatal("expected plan form after accepting another cycle")
 	}
 	if v := m.View(); !strings.Contains(v, "first note") {
 		t.Fatalf("break view missing note:\n%s", v)
@@ -597,11 +610,11 @@ func TestEndPhaseKey(t *testing.T) {
 		t.Fatalf("after n: confirm=%q phase=%v", m.confirm, m.phase)
 	}
 
-	// x then y ends work early and moves to review.
+	// x then y ends work early; the break starts immediately.
 	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
 	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
-	if m.phase != session.PhaseReview || m.cycle != 1 {
-		t.Fatalf("after ending work phase: phase=%v cycle=%d, want review cycle 1", m.phase, m.cycle)
+	if m.phase != session.PhaseBreak || m.cycle != 2 {
+		t.Fatalf("after ending work phase: phase=%v cycle=%d, want break before cycle 2", m.phase, m.cycle)
 	}
 	if len(m.state.Cycles) != 1 || m.state.Cycles[0].WorkEndedAt.IsZero() {
 		t.Fatalf("state did not record early work end: %+v", m.state.Cycles)
@@ -656,7 +669,7 @@ func TestFeedShowsOnlyCurrentCycle(t *testing.T) {
 	}
 
 	body := m.bodyView()
-	if !strings.Contains(body, "CYCLE 10: [work:10m] target 10") {
+	if !strings.Contains(body, "CYCLE 10: [work:10m0s] target 10") {
 		t.Fatalf("current cycle headline missing from the feed:\n%s", body)
 	}
 	if strings.Contains(body, "target: target 10") {
@@ -721,8 +734,12 @@ func TestBreakCycleOrdering(t *testing.T) {
 	m.refresh(time.Now().Add(work+time.Second), false)
 	m.form.fields[0].checked = true
 	m.submit()
-	if m.phase != session.PhaseBreak || m.form == nil {
-		t.Fatalf("phase=%v form=%v, want break with plan form", m.phase, m.form)
+	if m.phase != session.PhaseBreak || !m.askAnother {
+		t.Fatalf("phase=%v ask=%v, want ask after review", m.phase, m.askAnother)
+	}
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+	if m.form == nil {
+		t.Fatal("expected plan form after accepting another cycle")
 	}
 
 	// Plan cycle 2 during the break.
@@ -750,5 +767,111 @@ func TestBreakCycleOrdering(t *testing.T) {
 	}
 	if strings.Contains(v, "energy:") || strings.Contains(v, "morale:") {
 		t.Fatalf("energy/morale should not be rendered:\n%s", v)
+	}
+}
+
+func TestReviewDeclineAnotherCycleEndsSession(t *testing.T) {
+	work := 10 * time.Second
+	a, err := app.Open(t.TempDir(), work, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+
+	m := New(a)
+	m.bell = func(string) {}
+	m.statusOut = io.Discard
+	m.form.fields[0].input.SetValue("goal")
+	m.submit()
+	m.form.fields[0].input.SetValue("target")
+	m.submit()
+	m.refresh(time.Now().Add(work+time.Second), false)
+	m.form.fields[0].checked = true
+	m.submit()
+	if !m.askAnother {
+		t.Fatal("expected another-cycle prompt after review")
+	}
+	if v := m.View(); !strings.Contains(v, "START ANOTHER CYCLE?") {
+		t.Fatalf("view missing another-cycle prompt:\n%s", v)
+	}
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}})
+	if m.askAnother {
+		t.Fatal("prompt should close after answering n")
+	}
+	if m.phase != session.PhaseDebrief {
+		t.Fatalf("phase = %v, want debrief", m.phase)
+	}
+}
+
+func TestSessionCycleQuota(t *testing.T) {
+	work := 10 * time.Second
+	brk := 20 * time.Minute
+	a, err := app.Open(t.TempDir(), work, brk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+
+	m := New(a)
+	m.bell = func(string) {}
+	m.statusOut = io.Discard
+	m.form.fields[0].input.SetValue("goal")
+	m.form.fields[5].input.SetValue("2")
+	m.submit()
+	if m.form.errMsg != "" {
+		t.Fatalf("prepare error: %s", m.form.errMsg)
+	}
+	if got := m.state.Prepare.Cycles; got != 2 {
+		t.Fatalf("cycles = %d, want 2", got)
+	}
+	// All planned cycles are shown as upcoming placeholders before they're planned.
+	if v := m.View(); !strings.Contains(v, "CYCLE 1: []") || !strings.Contains(v, "CYCLE 2: []") {
+		t.Fatalf("upcoming placeholders missing:\n%s", v)
+	}
+
+	m.form.fields[0].input.SetValue("cycle 1")
+	m.submit()
+	if v := m.View(); !strings.Contains(v, "CYCLE 1: [work:") || !strings.Contains(v, "CYCLE 2: []") {
+		t.Fatalf("work view missing future placeholder:\n%s", v)
+	}
+
+	// Work ends -> break with review form.
+	m.refresh(time.Now().Add(work+time.Second), false)
+	if m.phase != session.PhaseBreak || !m.breakReviewPending() {
+		t.Fatalf("phase=%v pendingReview=%v, want break with review", m.phase, m.breakReviewPending())
+	}
+	m.form.fields[0].checked = true
+	m.submit()
+	// One of two cycles done: no prompt, go straight to planning cycle 2.
+	if m.askAnother {
+		t.Fatal("should not ask to add a cycle while quota remains")
+	}
+	if m.phase != session.PhaseBreak || m.form == nil {
+		t.Fatalf("phase=%v form=%v, want plan form for cycle 2", m.phase, m.form)
+	}
+
+	m.form.fields[0].input.SetValue("cycle 2")
+	m.submit()
+	// Move into cycle 2 work, then let it end.
+	m.refresh(time.Now().Add(work+brk+5*time.Second), false)
+	if m.phase != session.PhaseWork || m.cycle != 2 {
+		t.Fatalf("phase=%v cycle=%d, want work cycle 2", m.phase, m.cycle)
+	}
+	m.refresh(m.now.Add(work+time.Second), false)
+	if m.phase != session.PhaseBreak || !m.breakReviewPending() {
+		t.Fatalf("phase=%v pendingReview=%v, want break with review 2", m.phase, m.breakReviewPending())
+	}
+	m.form.fields[0].checked = true
+	m.submit()
+	// Quota exhausted: now ask about adding another cycle.
+	if !m.askAnother {
+		t.Fatal("expected another-cycle prompt once quota is exhausted")
+	}
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+	if got := m.state.Prepare.Cycles; got != 3 {
+		t.Fatalf("cycles after accepting = %d, want 3", got)
+	}
+	if v := m.View(); !strings.Contains(v, "CYCLE 3: []") {
+		t.Fatalf("new upcoming cycle placeholder missing:\n%s", v)
 	}
 }

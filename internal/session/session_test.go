@@ -65,12 +65,17 @@ func TestFlowThroughPhases(t *testing.T) {
 		t.Fatalf("work ends at %v, want %v", status.PhaseEndsAt, want)
 	}
 
-	// Work timer expired -> review is owed.
-	if got := st.StatusAt(planAt.Add(DefaultWorkDuration)).Phase; got != PhaseReview {
-		t.Fatalf("after work phase = %v, want review", got)
+	// Break starts immediately when work ends, even before review is recorded.
+	workEnd := planAt.Add(DefaultWorkDuration)
+	status = st.StatusAt(workEnd)
+	if status.Phase != PhaseBreak || status.Cycle != 2 {
+		t.Fatalf("after work = %+v, want break before cycle 2", status)
+	}
+	if want := workEnd.Add(DefaultBreakDuration); !status.PhaseEndsAt.Equal(want) {
+		t.Fatalf("break ends at %v, want %v", status.PhaseEndsAt, want)
 	}
 	if got := st.StatusAt(planAt.Add(45 * time.Minute)).Phase; got != PhaseReview {
-		t.Fatalf("long after work phase = %v, want review", got)
+		t.Fatalf("after break without review = %v, want review", got)
 	}
 
 	reviewAt := planAt.Add(31 * time.Minute)
@@ -81,7 +86,7 @@ func TestFlowThroughPhases(t *testing.T) {
 	if status.Phase != PhaseBreak || status.Cycle != 2 {
 		t.Fatalf("in break = %+v, want break before cycle 2", status)
 	}
-	if want := reviewAt.Add(DefaultBreakDuration); !status.PhaseEndsAt.Equal(want) {
+	if want := workEnd.Add(DefaultBreakDuration); !status.PhaseEndsAt.Equal(want) {
 		t.Fatalf("break ends at %v, want %v", status.PhaseEndsAt, want)
 	}
 
@@ -94,7 +99,7 @@ func TestFlowThroughPhases(t *testing.T) {
 		t.Fatalf("during break after planning cycle 2 = %+v, want break before cycle 2", status)
 	}
 
-	breakEnd := reviewAt.Add(DefaultBreakDuration)
+	breakEnd := workEnd.Add(DefaultBreakDuration)
 	status = st.StatusAt(breakEnd)
 	if status.Phase != PhaseWork || status.Cycle != 2 {
 		t.Fatalf("after break = %+v, want work cycle 2", status)
@@ -233,7 +238,7 @@ func TestReplay(t *testing.T) {
 	if !st.Prepared || len(st.Cycles) != 1 || st.Cycles[0].Review == nil || !st.Cycles[0].Review.CompletedTarget {
 		t.Fatalf("replayed state = %+v", st)
 	}
-	if st.StatusAt(t0.Add(time.Hour+5*time.Minute)).Phase != PhaseBreak {
+	if st.StatusAt(t0.Add(time.Hour+5*time.Minute)).Phase != PhasePlan {
 		t.Fatalf("replayed state phase = %v", st.StatusAt(t0.Add(time.Hour+5*time.Minute)).Phase)
 	}
 }
@@ -309,14 +314,14 @@ func TestEndPhaseEarly(t *testing.T) {
 	planAt := t0.Add(time.Minute)
 	apply(t, s, PlanCycle{ID: testID, Cycle: 1, Plan: Plan{Target: "x"}, At: planAt})
 
-	// Ending work early moves straight to review.
+	// Ending work early starts the break immediately.
 	endWork := planAt.Add(5 * time.Minute)
 	apply(t, s, EndPhase{ID: testID, Cycle: 1, At: endWork})
-	if got := s.State().StatusAt(endWork).Phase; got != PhaseReview {
-		t.Fatalf("phase right after early work end = %v, want review", got)
+	if st := s.State().StatusAt(endWork); st.Phase != PhaseBreak || st.Cycle != 2 {
+		t.Fatalf("phase right after early work end = %+v, want break before cycle 2", st)
 	}
-	if got := s.State().StatusAt(endWork.Add(time.Minute)).Phase; got != PhaseReview {
-		t.Fatalf("phase later = %v, want review", got)
+	if got := s.State().StatusAt(endWork.Add(time.Minute)).Phase; got != PhaseBreak {
+		t.Fatalf("phase later = %v, want break", got)
 	}
 
 	// Review, then plan next cycle during break and end that break early.
@@ -334,13 +339,14 @@ func TestEndPhaseEarly(t *testing.T) {
 		t.Fatalf("cycle 2 work ends at %v, want %v", status.PhaseEndsAt, want)
 	}
 
-	// Ending break early with no next plan lands in plan for the next cycle.
-	apply(t, s, EndPhase{ID: testID, Cycle: 2, At: endBreak.Add(time.Minute)})
-	status = s.State().StatusAt(endBreak.Add(time.Minute))
-	if status.Phase != PhaseReview || status.Cycle != 2 {
-		t.Fatalf("after early cycle 2 work end = %+v, want review cycle 2", status)
+	// Ending cycle 2 work early starts its break immediately.
+	work2End := endBreak.Add(time.Minute)
+	apply(t, s, EndPhase{ID: testID, Cycle: 2, At: work2End})
+	status = s.State().StatusAt(work2End)
+	if status.Phase != PhaseBreak || status.Cycle != 3 {
+		t.Fatalf("after early cycle 2 work end = %+v, want break before cycle 3", status)
 	}
-	review2At := endBreak.Add(2 * time.Minute)
+	review2At := work2End.Add(time.Minute)
 	apply(t, s, RecordReview{ID: testID, Cycle: 2, Review: Review{}, At: review2At})
 	apply(t, s, EndPhase{ID: testID, Cycle: 3, At: review2At.Add(time.Minute)})
 	if got := s.State().StatusAt(review2At.Add(time.Minute)); got.Phase != PhasePlan || got.Cycle != 3 {

@@ -82,10 +82,10 @@ func (s *State) Apply(evt evoke.Event) error {
 		if i < 0 || i >= len(s.Cycles) {
 			return errors.New("phase end for unknown cycle")
 		}
-		if s.Cycles[i].Review == nil {
-			s.Cycles[i].WorkEndedAt = e.At
-		} else {
+		if e.Phase == PhaseBreak || (e.Phase == 0 && s.Cycles[i].Review != nil) {
 			s.Cycles[i].BreakEndedAt = e.At
+		} else {
+			s.Cycles[i].WorkEndedAt = e.At
 		}
 	case CyclePlanned:
 		s.Cycles = append(s.Cycles, Cycle{Plan: e.Plan, PlannedAt: e.At})
@@ -133,9 +133,29 @@ func Replay(recs []evoke.RecordedEvent) (State, error) {
 	return st, nil
 }
 
-// breakEndAt returns when the break after cyc ends, accounting for BreakEndedAt.
-func breakEndAt(cyc Cycle, breakDuration time.Duration) time.Time {
-	end := cyc.ReviewedAt.Add(breakDuration)
+// workEndAt returns when cycle i's work ends, accounting for an early end and
+// for waiting out the previous cycle's break.
+func (s State) workEndAt(i int) time.Time {
+	cyc := s.Cycles[i]
+	start := cyc.PlannedAt
+	if i > 0 {
+		prevBreakEnd := s.breakEndAt(i - 1)
+		if prevBreakEnd.After(start) {
+			start = prevBreakEnd
+		}
+	}
+	end := start.Add(s.WorkDuration)
+	if !cyc.WorkEndedAt.IsZero() && cyc.WorkEndedAt.Before(end) {
+		end = cyc.WorkEndedAt
+	}
+	return end
+}
+
+// breakEndAt returns when the break after cycle i's work ends, accounting for
+// an early break end.
+func (s State) breakEndAt(i int) time.Time {
+	cyc := s.Cycles[i]
+	end := s.workEndAt(i).Add(s.BreakDuration)
 	if !cyc.BreakEndedAt.IsZero() && cyc.BreakEndedAt.Before(end) {
 		end = cyc.BreakEndedAt
 	}
@@ -178,36 +198,35 @@ func (s State) StatusAt(now time.Time) Status {
 	if last.Review == nil {
 		// A cycle planned during the previous cycle's break cannot start until
 		// that break has run out.
-		var breakEnd time.Time
 		if n >= 2 {
-			breakEnd = breakEndAt(s.Cycles[n-2], s.BreakDuration)
-			if now.Before(breakEnd) {
+			if prevBreakEnd := s.breakEndAt(n - 2); now.Before(prevBreakEnd) {
 				st.Phase = PhaseBreak
 				st.Cycle = n
-				st.PhaseEndsAt = breakEnd
+				st.PhaseEndsAt = prevBreakEnd
 				return st
 			}
 		}
-		start := last.PlannedAt
-		if breakEnd.After(start) {
-			start = breakEnd
-		}
-		end := start.Add(s.WorkDuration)
-		if !last.WorkEndedAt.IsZero() && last.WorkEndedAt.Before(end) {
-			end = last.WorkEndedAt
-		}
-		if now.Before(end) {
+		workEnd := s.workEndAt(n - 1)
+		if now.Before(workEnd) {
 			st.Phase = PhaseWork
 			st.Cycle = n
-			st.PhaseEndsAt = end
-		} else {
-			st.Phase = PhaseReview
-			st.Cycle = n
+			st.PhaseEndsAt = workEnd
+			return st
 		}
+		// The break starts as soon as work ends, even while the review is pending.
+		breakEnd := s.breakEndAt(n - 1)
+		if now.Before(breakEnd) {
+			st.Phase = PhaseBreak
+			st.Cycle = n + 1
+			st.PhaseEndsAt = breakEnd
+			return st
+		}
+		st.Phase = PhaseReview
+		st.Cycle = n
 		return st
 	}
 
-	breakEnd := breakEndAt(last, s.BreakDuration)
+	breakEnd := s.breakEndAt(n - 1)
 	if now.Before(breakEnd) {
 		st.Phase = PhaseBreak
 		st.Cycle = n + 1

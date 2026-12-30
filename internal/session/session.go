@@ -49,6 +49,9 @@ func (s *Session) HandleCommand(cmd evoke.Command) ([]evoke.Event, error) {
 		if strings.TrimSpace(c.Prepare.Goal) == "" {
 			return nil, errors.New("session goal is required")
 		}
+		if c.Prepare.Cycles < 0 {
+			return nil, errors.New("cycles must be zero or more")
+		}
 		wd := c.WorkDuration
 		if wd <= 0 {
 			wd = DefaultWorkDuration
@@ -73,6 +76,9 @@ func (s *Session) HandleCommand(cmd evoke.Command) ([]evoke.Event, error) {
 		}
 		if strings.TrimSpace(c.Prepare.Goal) == "" {
 			return nil, errors.New("session goal is required")
+		}
+		if c.Prepare.Cycles < 0 {
+			return nil, errors.New("cycles must be zero or more")
 		}
 		return []evoke.Event{PrepareEdited{
 			Prepare: c.Prepare,
@@ -189,14 +195,14 @@ func (s *Session) HandleCommand(cmd evoke.Command) ([]evoke.Event, error) {
 			if c.Cycle != status.Cycle {
 				return nil, fmt.Errorf("cannot end phase of cycle %d: currently cycle %d", c.Cycle, status.Cycle)
 			}
-			return []evoke.Event{PhaseEnded{Cycle: status.Cycle, At: at}}, nil
+			return []evoke.Event{PhaseEnded{Cycle: status.Cycle, Phase: PhaseWork, At: at}}, nil
 		case PhaseBreak:
 			// The break precedes the upcoming cycle (status.Cycle), but its end
 			// is recorded on the reviewed cycle that came before it.
 			if c.Cycle != status.Cycle {
 				return nil, fmt.Errorf("cannot end break before cycle %d: currently break before cycle %d", c.Cycle, status.Cycle)
 			}
-			return []evoke.Event{PhaseEnded{Cycle: status.Cycle - 1, At: at}}, nil
+			return []evoke.Event{PhaseEnded{Cycle: status.Cycle - 1, Phase: PhaseBreak, At: at}}, nil
 		default:
 			return nil, errors.New("no running work or break phase to end")
 		}

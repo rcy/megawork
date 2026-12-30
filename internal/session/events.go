@@ -13,11 +13,12 @@ const (
 
 // Prepare holds the answers to the session-level PREPARE sheet.
 type Prepare struct {
-	Goal  string // What am I trying to accomplish?
-	Why   string // Why is this important and valuable?
-	Done  string // How will I know this is complete?
-	Risks string // Any risks / hazards? Potential distractions, procrastination, etc.
-	Notes string // Anything else noteworthy?
+	Goal   string // What am I trying to accomplish?
+	Why    string // Why is this important and valuable?
+	Done   string // How will I know this is complete?
+	Risks  string // Any risks / hazards? Potential distractions, procrastination, etc.
+	Notes  string // Anything else noteworthy?
+	Cycles int    // how many cycles are planned for the session (0 = open-ended)
 }
 
 // Plan holds the answers to a cycle's PLAN sheet.
@@ -96,7 +97,8 @@ type PlanEdited struct {
 }
 
 type PhaseEnded struct {
-	Cycle int // 1-based cycle whose current phase ended early
+	Cycle int   // 1-based cycle whose current phase ended early
+	Phase Phase // PhaseWork or PhaseBreak (zero for legacy events)
 	At    time.Time
 }
 

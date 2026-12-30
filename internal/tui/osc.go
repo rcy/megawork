@@ -44,3 +44,12 @@ func minutesLeft(remaining time.Duration) string {
 	}
 	return fmt.Sprintf("%dm", m)
 }
+
+// timeLeft formats remaining time as minutes and seconds (e.g. "28m30s").
+func timeLeft(remaining time.Duration) string {
+	if remaining < 0 {
+		remaining = 0
+	}
+	secs := int(math.Ceil(remaining.Seconds()))
+	return fmt.Sprintf("%dm%ds", secs/60, secs%60)
+}
