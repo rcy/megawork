@@ -78,3 +78,53 @@ func TestResumeAndNewSession(t *testing.T) {
 		t.Fatal("new session should not be prepared")
 	}
 }
+
+func TestSessionNumber(t *testing.T) {
+	dir := t.TempDir()
+	a, err := Open(dir, session.DefaultWorkDuration, session.DefaultBreakDuration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := a.SessionNumber(); got != 1 {
+		t.Fatalf("first session number = %d, want 1", got)
+	}
+	// Finish the first session.
+	if err := a.Send(session.PrepareSession{ID: a.ID(), Prepare: session.Prepare{Goal: "g"}, At: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Send(session.EndSession{ID: a.ID(), At: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Send(session.RecordDebrief{ID: a.ID(), Debrief: session.Debrief{Done: "x"}, At: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Reopening after a finished session starts session 2.
+	b, err := Open(dir, session.DefaultWorkDuration, session.DefaultBreakDuration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	if got := b.SessionNumber(); got != 2 {
+		t.Fatalf("second session number = %d, want 2", got)
+	}
+
+	// Reopening mid-session keeps the same number.
+	if err := b.Send(session.PrepareSession{ID: b.ID(), Prepare: session.Prepare{Goal: "g2"}, At: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Close(); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Open(dir, session.DefaultWorkDuration, session.DefaultBreakDuration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if got := c.SessionNumber(); got != 2 {
+		t.Fatalf("resumed session number = %d, want 2", got)
+	}
+}

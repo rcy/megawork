@@ -510,7 +510,9 @@ func (m *Model) View() string {
 		}
 		body = strings.Join(lines, "\n") + "\n"
 	}
-	return header + body + input + footer
+	// No trailing newline: bubbletea's renderer splits the view by newline and
+	// would count a trailing empty line, then drop the top line to fit height.
+	return strings.TrimRight(header+body+input+footer, "\n")
 }
 
 // wrapText wraps each line to the terminal width so rendered line counts match
@@ -534,13 +536,23 @@ func (m *Model) headerView() string {
 	var b strings.Builder
 
 	goal := strings.TrimSpace(m.state.Prepare.Goal)
+	b.WriteString(titleStyle.Render(fmt.Sprintf("SESSION %d", m.app.SessionNumber())))
 	if goal == "" {
-		b.WriteString(titleStyle.Render("SESSION") + "  " + faintStyle.Render("(finish prepare below)") + "\n")
-	} else {
-		b.WriteString(titleStyle.Render("SESSION") + "  " + titleStyle.Render(goal) + "\n")
+		b.WriteString("  " + faintStyle.Render("(finish prepare below)"))
 	}
-	if m.state.Prepare.Done != "" {
-		b.WriteString(faintStyle.Render("done when: ") + valueStyle.Render(m.state.Prepare.Done) + "\n")
+	b.WriteString("\n")
+	for _, kv := range []struct{ k, v string }{
+		{"goal", m.state.Prepare.Goal},
+		{"done when", m.state.Prepare.Done},
+		{"why", m.state.Prepare.Why},
+		{"risks", m.state.Prepare.Risks},
+		{"measurable", m.state.Prepare.Measurable},
+		{"notes", m.state.Prepare.Notes},
+	} {
+		if strings.TrimSpace(kv.v) == "" {
+			continue
+		}
+		b.WriteString(faintStyle.Render("  "+kv.k+": ") + valueStyle.Render(kv.v) + "\n")
 	}
 
 	suffix := "  ↑/↓ · C-p/C-n: scroll"

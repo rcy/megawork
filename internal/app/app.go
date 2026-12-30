@@ -26,6 +26,7 @@ type App struct {
 	state         session.State
 	WorkDuration  time.Duration
 	BreakDuration time.Duration
+	sessionNumber int
 }
 
 // Open opens the event store in datadir. If the most recent session is still
@@ -65,10 +66,13 @@ func Open(datadir string, work, breakDur time.Duration) (*App, error) {
 		return nil, fmt.Errorf("list events: %w", err)
 	}
 
+	seen := map[uuid.UUID]struct{}{}
 	var latest uuid.UUID
 	for _, ev := range evs {
+		seen[ev.AggregateID] = struct{}{}
 		latest = ev.AggregateID
 	}
+	a.sessionNumber = len(seen)
 
 	handler := evoke.NewAggregateHandler(fs, func(id uuid.UUID) evoke.Aggregate {
 		return session.New(id)
@@ -86,6 +90,7 @@ func Open(datadir string, work, breakDur time.Duration) (*App, error) {
 
 	if latest == uuid.Nil {
 		a.id = uuid.New()
+		a.sessionNumber = 1
 		return a, nil
 	}
 
@@ -97,6 +102,7 @@ func Open(datadir string, work, breakDur time.Duration) (*App, error) {
 	if st.Debriefed {
 		// Previous session finished; start a new one.
 		a.id = uuid.New()
+		a.sessionNumber++
 		return a, nil
 	}
 
@@ -119,6 +125,12 @@ func (a *App) loadState(id uuid.UUID) (session.State, error) {
 
 func (a *App) ID() uuid.UUID {
 	return a.id
+}
+
+// SessionNumber is the 1-based count of sessions for this user, including the
+// active one.
+func (a *App) SessionNumber() int {
+	return a.sessionNumber
 }
 
 func (a *App) State() session.State {
