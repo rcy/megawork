@@ -121,7 +121,6 @@ func TestFullCycleFlow(t *testing.T) {
 	// Review cycle 1
 	reviewForm := m.form
 	reviewForm.fields[0].checked = true
-	reviewForm.fields[1].input.SetValue("noteworthy")
 	m.submit()
 	if reviewForm.errMsg != "" || m.phase != session.PhaseBreak || m.cycle != 2 {
 		t.Fatalf("after review 1: err=%q phase=%v cycle=%d", reviewForm.errMsg, m.phase, m.cycle)
@@ -527,7 +526,6 @@ func TestEditPrepareDuringWork(t *testing.T) {
 		t.Fatal("expected empty target to be rejected")
 	}
 	m.editPlanForm.fields[0].input.SetValue("revised target")
-	m.editPlanForm.fields[1].input.SetValue("revised start")
 	m.submitEditPlan()
 	if m.editPlanForm != nil {
 		t.Fatal("expected plan edit form to close after save")
@@ -645,7 +643,7 @@ func TestFeedShowsOnlyCurrentCycle(t *testing.T) {
 	var cycles []session.Cycle
 	for i := 0; i < 10; i++ {
 		cyc := session.Cycle{
-			Plan: session.Plan{Target: fmt.Sprintf("target %d", i+1), GetStarted: "start"},
+			Plan: session.Plan{Target: fmt.Sprintf("target %d", i+1)},
 		}
 		if i < 9 {
 			cyc.Review = &session.Review{CompletedTarget: true}
@@ -692,11 +690,8 @@ func TestFeedShowsOnlyCurrentCycle(t *testing.T) {
 	if strings.Index(body, "CYCLE 1: [done] target 1") > strings.Index(body, "CYCLE 10: [work:") {
 		t.Fatalf("cycles should be in ascending order:\n%s", body)
 	}
-	if !strings.Contains(body, "start: start") {
-		t.Fatalf("active cycle attributes missing:\n%s", body)
-	}
-	if strings.Contains(body, "energy:") || strings.Contains(body, "morale:") {
-		t.Fatalf("energy/morale should not be rendered:\n%s", body)
+	if strings.Contains(body, "energy:") || strings.Contains(body, "morale:") || strings.Contains(body, "start:") {
+		t.Fatalf("removed plan attributes should not be rendered:\n%s", body)
 	}
 	// Notes render in the session header, not in the cycle feed.
 	if !strings.Contains(m.headerView(), "notes:") || !strings.Contains(m.headerView(), "note 1") || !strings.Contains(m.headerView(), "note 2") {
@@ -753,7 +748,6 @@ func TestBreakCycleOrdering(t *testing.T) {
 
 	// Plan cycle 2 during the break.
 	m.form.fields[0].input.SetValue("cycle 2")
-	m.form.fields[1].input.SetValue("start 2")
 	m.submit()
 	if m.phase != session.PhaseBreak {
 		t.Fatalf("phase = %v, want break", m.phase)
@@ -770,12 +764,8 @@ func TestBreakCycleOrdering(t *testing.T) {
 	if iDone > iBar || iBar > iPlanned {
 		t.Fatalf("expected order: done cycle, BREAK, planned cycle:\n%s", v)
 	}
-	// The planned cycle shows its plan items (all gray during break).
-	if strings.Contains(v, "target: cycle 2") || !strings.Contains(v, "start: start 2") {
-		t.Fatalf("planned cycle attributes wrong during break:\n%s", v)
-	}
-	if strings.Contains(v, "energy:") || strings.Contains(v, "morale:") {
-		t.Fatalf("energy/morale should not be rendered:\n%s", v)
+	if strings.Contains(v, "target: cycle 2") || strings.Contains(v, "start:") {
+		t.Fatalf("planned cycle should not show removed attributes:\n%s", v)
 	}
 }
 

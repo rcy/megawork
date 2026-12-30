@@ -355,11 +355,8 @@ func (m *Model) submit() tea.Cmd {
 		cmd = session.PlanCycle{
 			ID:    id,
 			Cycle: len(m.state.Cycles) + 1,
-			Plan: session.Plan{
-				Target:     m.form.text(0),
-				GetStarted: m.form.text(1),
-			},
-			At: at,
+			Plan:  session.Plan{Target: m.form.text(0)},
+			At:    at,
 		}
 	case session.PhaseBreak:
 		if m.breakReviewPending() {
@@ -368,7 +365,6 @@ func (m *Model) submit() tea.Cmd {
 				Cycle: m.reviewCycle(),
 				Review: session.Review{
 					CompletedTarget: m.form.boolean(0),
-					Noteworthy:      m.form.text(1),
 				},
 				At: at,
 			}
@@ -376,11 +372,8 @@ func (m *Model) submit() tea.Cmd {
 			cmd = session.PlanCycle{
 				ID:    id,
 				Cycle: len(m.state.Cycles) + 1,
-				Plan: session.Plan{
-					Target:     m.form.text(0),
-					GetStarted: m.form.text(1),
-				},
-				At: at,
+				Plan:  session.Plan{Target: m.form.text(0)},
+				At:    at,
 			}
 		}
 	case session.PhaseReview:
@@ -389,7 +382,6 @@ func (m *Model) submit() tea.Cmd {
 			Cycle: m.reviewCycle(),
 			Review: session.Review{
 				CompletedTarget: m.form.boolean(0),
-				Noteworthy:      m.form.text(1),
 			},
 			At: at,
 		}
@@ -397,11 +389,7 @@ func (m *Model) submit() tea.Cmd {
 		cmd = session.RecordDebrief{
 			ID: id,
 			Debrief: session.Debrief{
-				Done:      m.form.text(0),
-				Compare:   m.form.text(1),
-				Bogged:    m.form.text(2),
-				WentWell:  m.form.text(3),
-				Takeaways: m.form.text(4),
+				Done: m.form.text(0),
 			},
 			At: at,
 		}
@@ -468,7 +456,6 @@ func (m *Model) newEditPlanForm() *form {
 	p := m.state.Cycles[idx].Plan
 	f := m.planForm()
 	f.fields[0].input.SetValue(p.Target)
-	f.fields[1].input.SetValue(p.GetStarted)
 	return f
 }
 
@@ -486,11 +473,8 @@ func (m *Model) submitEditPlan() tea.Cmd {
 	cmd := session.EditPlan{
 		ID:    m.app.ID(),
 		Cycle: m.cycle,
-		Plan: session.Plan{
-			Target:     m.editPlanForm.text(0),
-			GetStarted: m.editPlanForm.text(1),
-		},
-		At: at,
+		Plan:  session.Plan{Target: m.editPlanForm.text(0)},
+		At:    at,
 	}
 	if err := m.app.Send(cmd); err != nil {
 		m.editPlanForm.errMsg = err.Error()
@@ -573,7 +557,6 @@ func (m *Model) breakReviewPending() bool {
 func (m *Model) reviewForm() *form {
 	return newForm([]fieldSpec{
 		{fieldBool, "Done? (y/n or space)"},
-		{fieldText, "Anything noteworthy?"},
 	})
 }
 
@@ -596,10 +579,6 @@ func (m *Model) formFor(phase session.Phase) *form {
 	case session.PhaseDebrief:
 		return newForm([]fieldSpec{
 			{fieldText, "What did I get done this session?"},
-			{fieldText, "How did this compare to my normal work output?"},
-			{fieldText, "Did I get bogged down? Where?"},
-			{fieldText, "What went well? How can I replicate this in the future?"},
-			{fieldText, "Any other takeaways? Lessons to share with others?"},
 		})
 	}
 	return nil
@@ -618,7 +597,6 @@ func (m *Model) prepareForm() *form {
 func (m *Model) planForm() *form {
 	return newForm([]fieldSpec{
 		{fieldText, "What am I trying to accomplish this cycle?"},
-		{fieldText, "How will I get started?"},
 	})
 }
 
@@ -838,15 +816,8 @@ func (m *Model) cycleFeed() string {
 		var block strings.Builder
 		block.WriteString(m.cycleHeadline(i, cyc) + "\n")
 		switch {
-		case st.Phase == session.PhaseWork && st.Cycle == n:
-			block.WriteString(fieldLine("start", cyc.Plan.GetStarted))
-		case st.Phase == session.PhaseBreak && st.Cycle == n+1 && cyc.Review == nil:
-			block.WriteString(fieldLine("start", cyc.Plan.GetStarted))
 		case st.Phase == session.PhaseReview && st.Cycle == n:
 			block.WriteString(fieldLine("target", cyc.Plan.Target))
-			block.WriteString(fieldLine("start", cyc.Plan.GetStarted))
-		case st.Phase == session.PhaseBreak && st.Cycle == n:
-			block.WriteString(fieldLineMuted("start", cyc.Plan.GetStarted))
 		}
 		blocks = append(blocks, strings.TrimRight(block.String(), "\n"))
 	}
@@ -919,10 +890,6 @@ func (m *Model) debriefFeed() string {
 	wrote := false
 	for _, kv := range []struct{ k, v string }{
 		{"done", d.Done},
-		{"compared to normal", d.Compare},
-		{"bogged down", d.Bogged},
-		{"went well", d.WentWell},
-		{"takeaways", d.Takeaways},
 	} {
 		if strings.TrimSpace(kv.v) == "" {
 			continue

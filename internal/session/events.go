@@ -23,14 +23,12 @@ type Prepare struct {
 
 // Plan holds the answers to a cycle's PLAN sheet.
 type Plan struct {
-	Target     string // What am I trying to accomplish this cycle?
-	GetStarted string // How will I get started?
+	Target string // What am I trying to accomplish this cycle?
 }
 
 // Review holds the answers to a cycle's REVIEW sheet.
 type Review struct {
-	CompletedTarget bool   // Completed cycle's target (done?)
-	Noteworthy      string // Anything noteworthy?
+	CompletedTarget bool // Completed cycle's target (done?)
 }
 
 // Note is a free-form note captured while a cycle is running. Cycle and Phase
@@ -44,11 +42,7 @@ type Note struct {
 
 // Debrief holds the answers to the session-level DEBRIEF sheet.
 type Debrief struct {
-	Done      string // What did I get done this session?
-	Compare   string // How did this compare to my normal work output?
-	Bogged    string // Did I get bogged down? Where?
-	WentWell  string // What went well? How can I replicate this in the future?
-	Takeaways string // Any other takeaways? Lessons to share with others?
+	Done string // What did I get done this session?
 }
 
 type SessionPrepared struct {
