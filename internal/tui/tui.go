@@ -422,13 +422,24 @@ func (m *Model) submit() tea.Cmd {
 	return m.refresh(at, false)
 }
 
+func (m *Model) notesCycle() int {
+	if m.cycle >= 1 && m.cycle <= len(m.state.Cycles) {
+		return m.cycle
+	}
+	return len(m.state.Cycles)
+}
+
 func (m *Model) openNotes() {
 	ta := textarea.New()
 	ta.Prompt = ""
-	ta.Placeholder = "session notes…"
+	ta.Placeholder = "cycle notes…"
 	ta.ShowLineNumbers = false
 	ta.CharLimit = 0
-	ta.SetValue(m.state.Prepare.Notes)
+	initial := m.state.Prepare.Notes
+	if n := m.notesCycle(); n >= 1 && n <= len(m.state.Cycles) {
+		initial = m.state.Cycles[n-1].Plan.Notes
+	}
+	ta.SetValue(initial)
 	ta.SetWidth(m.contentWidth())
 	ta.SetHeight(6)
 	ta.Focus()
@@ -438,7 +449,16 @@ func (m *Model) openNotes() {
 func (m *Model) saveNotes() tea.Cmd {
 	at := time.Now()
 	text := strings.TrimRight(m.notes.Value(), "\n")
-	if err := m.app.Send(session.EditNotes{ID: m.app.ID(), Text: text, At: at}); err != nil {
+	n := m.notesCycle()
+	var err error
+	if n >= 1 && n <= len(m.state.Cycles) {
+		plan := m.state.Cycles[n-1].Plan
+		plan.Notes = text
+		err = m.app.Send(session.EditPlan{ID: m.app.ID(), Cycle: n, Plan: plan, At: at})
+	} else {
+		err = m.app.Send(session.EditNotes{ID: m.app.ID(), Text: text, At: at})
+	}
+	if err != nil {
 		m.notice = err.Error()
 		return nil
 	}
@@ -456,6 +476,7 @@ func (m *Model) newEditPlanForm() *form {
 	p := m.state.Cycles[idx].Plan
 	f := m.planForm()
 	f.fields[0].input.SetValue(p.Target)
+	f.fields[1].input.SetValue(p.Notes)
 	return f
 }
 
@@ -597,6 +618,7 @@ func (m *Model) prepareForm() *form {
 func (m *Model) planForm() *form {
 	return newForm([]fieldSpec{
 		{fieldText, "What am I trying to accomplish this cycle?"},
+		{fieldText, "Notes?"},
 	})
 }
 
@@ -651,18 +673,6 @@ func (m *Model) headerView() string {
 		b.WriteString(titleStyle.Render(fmt.Sprintf("SESSION %d", m.app.SessionNumber())) + "  " + faintStyle.Render("(finish prepare below)") + "\n")
 	} else {
 		b.WriteString(titleStyle.Render(fmt.Sprintf("SESSION %d: ", m.app.SessionNumber())) + valueStyle.Render(goal) + "\n")
-	}
-	// Notes are session-level scratch text; render them multi-line.
-	if notes := strings.TrimRight(m.state.Prepare.Notes, "\n"); strings.TrimSpace(notes) != "" {
-		lines := strings.Split(notes, "\n")
-		if len(lines) == 1 {
-			b.WriteString(faintStyle.Render("  notes: ") + valueStyle.Render(lines[0]) + "\n")
-		} else {
-			b.WriteString(faintStyle.Render("  notes:") + "\n")
-			for _, line := range lines {
-				b.WriteString("    " + valueStyle.Render(line) + "\n")
-			}
-		}
 	}
 	if done := strings.TrimRight(m.state.Debrief.Done, "\n"); strings.TrimSpace(done) != "" {
 		lines := strings.Split(done, "\n")
@@ -821,6 +831,13 @@ func (m *Model) cycleFeed() string {
 		}
 		var block strings.Builder
 		block.WriteString(m.cycleHeadline(i, cyc) + "\n")
+		active := (st.Phase == session.PhaseWork || st.Phase == session.PhaseReview) && st.Cycle == n ||
+			(st.Phase == session.PhaseBreak && st.Cycle == n+1 && cyc.Review == nil)
+		if active {
+			block.WriteString(fieldLine("notes", cyc.Plan.Notes))
+		} else {
+			block.WriteString(fieldLineMuted("notes", cyc.Plan.Notes))
+		}
 		switch {
 		case st.Phase == session.PhaseReview && st.Cycle == n:
 			block.WriteString(fieldLine("target", cyc.Plan.Target))

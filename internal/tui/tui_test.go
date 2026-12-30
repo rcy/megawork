@@ -389,8 +389,8 @@ func TestScratchNotesDuringWorkAndLater(t *testing.T) {
 	if m.notes != nil {
 		t.Fatal("expected notes editor to close after save")
 	}
-	if m.state.Prepare.Notes != "first line\nsecond line" {
-		t.Fatalf("notes = %q", m.state.Prepare.Notes)
+	if m.state.Cycles[0].Plan.Notes != "first line\nsecond line" {
+		t.Fatalf("notes = %q", m.state.Cycles[0].Plan.Notes)
 	}
 	if v := m.View(); !strings.Contains(v, "notes:") || !strings.Contains(v, "first line") || !strings.Contains(v, "second line") {
 		t.Fatalf("work view missing notes:\n%s", v)
@@ -403,16 +403,16 @@ func TestScratchNotesDuringWorkAndLater(t *testing.T) {
 	if m.notes != nil {
 		t.Fatal("expected esc to close notes editor")
 	}
-	if m.state.Prepare.Notes != "first line\nsecond line" {
-		t.Fatalf("cancel should not change notes: %q", m.state.Prepare.Notes)
+	if m.state.Cycles[0].Plan.Notes != "first line\nsecond line" {
+		t.Fatalf("cancel should not change notes: %q", m.state.Cycles[0].Plan.Notes)
 	}
 
 	// Erasing all text clears the notes.
 	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}})
 	m.notes.SetValue("")
 	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
-	if m.state.Prepare.Notes != "" {
-		t.Fatalf("notes should be cleared, got %q", m.state.Prepare.Notes)
+	if m.state.Cycles[0].Plan.Notes != "" {
+		t.Fatalf("notes should be cleared, got %q", m.state.Cycles[0].Plan.Notes)
 	}
 	if strings.Contains(m.View(), "notes:") {
 		t.Fatalf("empty notes should not be shown:\n%s", m.View())
@@ -639,11 +639,10 @@ func TestFeedShowsOnlyCurrentCycle(t *testing.T) {
 	m.bell = func(string) {}
 	m.statusOut = io.Discard
 	m.state.Prepare.Goal = "ship the chat ui"
-	m.state.Prepare.Notes = "note 1\nnote 2"
 	var cycles []session.Cycle
 	for i := 0; i < 10; i++ {
 		cyc := session.Cycle{
-			Plan: session.Plan{Target: fmt.Sprintf("target %d", i+1)},
+			Plan: session.Plan{Target: fmt.Sprintf("target %d", i+1), Notes: fmt.Sprintf("note %d", i+1)},
 		}
 		if i < 9 {
 			cyc.Review = &session.Review{CompletedTarget: true}
@@ -693,12 +692,12 @@ func TestFeedShowsOnlyCurrentCycle(t *testing.T) {
 	if strings.Contains(body, "energy:") || strings.Contains(body, "morale:") || strings.Contains(body, "start:") {
 		t.Fatalf("removed plan attributes should not be rendered:\n%s", body)
 	}
-	// Notes render in the session header, not in the cycle feed.
-	if !strings.Contains(m.headerView(), "notes:") || !strings.Contains(m.headerView(), "note 1") || !strings.Contains(m.headerView(), "note 2") {
-		t.Fatalf("scratch notes missing from the session header:\n%s", m.headerView())
+	// Cycle notes render under their cycle header, not in the session header.
+	if !strings.Contains(body, "notes: note 10") || !strings.Contains(body, "notes: note 1") {
+		t.Fatalf("cycle notes missing from the feed:\n%s", body)
 	}
-	if strings.Contains(body, "notes:") {
-		t.Fatalf("notes should not be in the cycle feed:\n%s", body)
+	if strings.Contains(m.headerView(), "notes:") {
+		t.Fatalf("notes should not be in the session header:\n%s", m.headerView())
 	}
 
 	// Pressing n opens the notes editor, anchored above the key hints.

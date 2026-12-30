@@ -24,6 +24,7 @@ type Prepare struct {
 // Plan holds the answers to a cycle's PLAN sheet.
 type Plan struct {
 	Target string // What am I trying to accomplish this cycle?
+	Notes  string // Notes for this cycle
 }
 
 // Review holds the answers to a cycle's REVIEW sheet.
