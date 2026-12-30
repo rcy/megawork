@@ -664,6 +664,17 @@ func (m *Model) headerView() string {
 			}
 		}
 	}
+	if done := strings.TrimRight(m.state.Debrief.Done, "\n"); strings.TrimSpace(done) != "" {
+		lines := strings.Split(done, "\n")
+		if len(lines) == 1 {
+			b.WriteString(faintStyle.Render("  done: ") + valueStyle.Render(lines[0]) + "\n")
+		} else {
+			b.WriteString(faintStyle.Render("  done:") + "\n")
+			for _, line := range lines {
+				b.WriteString("    " + valueStyle.Render(line) + "\n")
+			}
+		}
+	}
 	b.WriteString(faintStyle.Render(strings.Repeat("─", m.contentWidth())) + "\n")
 	return b.String()
 }
@@ -672,12 +683,7 @@ func (m *Model) headerView() string {
 // then cycles (reverse chronological). On the done screen the debrief comes
 // after the notes and before the cycles.
 func (m *Model) bodyView() string {
-	var b strings.Builder
-	if m.status.Phase == session.PhaseDone {
-		b.WriteString(m.debriefFeed())
-	}
-	b.WriteString(m.cycleFeed())
-	return b.String()
+	return m.cycleFeed()
 }
 
 // inputView renders the active input/composer (form, note, edit, confirmation,
@@ -882,28 +888,6 @@ func fieldLineMuted(label, value string) string {
 		return ""
 	}
 	return faintStyle.Render(label+": "+value) + "\n"
-}
-
-func (m *Model) debriefFeed() string {
-	var b strings.Builder
-	d := m.state.Debrief
-	wrote := false
-	for _, kv := range []struct{ k, v string }{
-		{"done", d.Done},
-	} {
-		if strings.TrimSpace(kv.v) == "" {
-			continue
-		}
-		if !wrote {
-			b.WriteString(sectionStyle.Render("DEBRIEF") + "\n")
-			wrote = true
-		}
-		b.WriteString(fieldLine(kv.k, kv.v))
-	}
-	if wrote {
-		b.WriteString("\n")
-	}
-	return b.String()
 }
 
 func (m *Model) contentWidth() int {
