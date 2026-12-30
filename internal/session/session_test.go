@@ -198,7 +198,8 @@ func TestCommandValidation(t *testing.T) {
 		if got.Phase != PhaseWork || got.Cycle != 2 {
 			t.Fatalf("after late plan = %+v, want work cycle 2", got)
 		}
-		if want := planAt.Add(DefaultWorkDuration); !got.PhaseEndsAt.Equal(want) {
+		// Work started when the break ended, not when the late plan was saved.
+		if want := t0.Add(DefaultWorkDuration + DefaultBreakDuration + DefaultWorkDuration); !got.PhaseEndsAt.Equal(want) {
 			t.Fatalf("work ends at %v, want %v", got.PhaseEndsAt, want)
 		}
 	})

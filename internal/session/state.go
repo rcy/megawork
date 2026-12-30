@@ -137,12 +137,12 @@ func Replay(recs []evoke.RecordedEvent) (State, error) {
 // for waiting out the previous cycle's break.
 func (s State) workEndAt(i int) time.Time {
 	cyc := s.Cycles[i]
+	// Cycle 1 starts when its plan is submitted. Every later cycle's work
+	// window starts the instant the previous break ends, even if the plan is
+	// submitted late — time is never left unaccounted for.
 	start := cyc.PlannedAt
 	if i > 0 {
-		prevBreakEnd := s.breakEndAt(i - 1)
-		if prevBreakEnd.After(start) {
-			start = prevBreakEnd
-		}
+		start = s.breakEndAt(i - 1)
 	}
 	end := start.Add(s.WorkDuration)
 	if !cyc.WorkEndedAt.IsZero() && cyc.WorkEndedAt.Before(end) {
