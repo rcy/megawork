@@ -687,15 +687,9 @@ func TestChatFeedScrollsUnderStickyHeader(t *testing.T) {
 
 	before := m.View()
 	checkSticky(before)
-	// The phase bar sits above the notes, both above the cycles.
-	if !strings.Contains(before, "WORK 10m [") {
-		t.Fatalf("phase bar missing at top:\n%s", before)
-	}
+	// Notes are the first thing in the feed, above the phase bar.
 	if !strings.Contains(before, "NOTES") || !strings.Contains(before, "c1 work: note 1") {
 		t.Fatalf("session notes should be at the top of the feed:\n%s", before)
-	}
-	if strings.Index(before, "WORK 10m [") > strings.Index(before, "NOTES") {
-		t.Fatalf("phase bar should be above the notes:\n%s", before)
 	}
 
 	// Down arrow scrolls down one line; C-n does too.
@@ -726,6 +720,13 @@ func TestChatFeedScrollsUnderStickyHeader(t *testing.T) {
 	}
 	if strings.Index(cur, "CYCLE 10 -") > strings.Index(cur, "CYCLE 9 -") {
 		t.Fatalf("cycles should be in reverse order:\n%s", cur)
+	}
+	// The phase bar sits between the notes and the cycles.
+	if !strings.Contains(m.bodyView(), "WORK 10m [") {
+		t.Fatalf("phase bar missing from the feed:\n%s", m.bodyView())
+	}
+	if strings.Index(m.bodyView(), "WORK 10m [") > strings.Index(m.bodyView(), "CYCLE 10 -") {
+		t.Fatalf("phase bar should be above the cycles:\n%s", m.bodyView())
 	}
 	if !strings.Contains(cur, strings.Repeat("─", m.contentWidth())) {
 		t.Fatalf("missing divider between cycles:\n%s", cur)
@@ -816,7 +817,7 @@ func TestBreakCycleOrdering(t *testing.T) {
 	// The break bar is decoupled and sits above the cycles, which are in
 	// reverse order (upcoming cycle 2 above the current cycle 1).
 	iBar := strings.Index(v, "BREAK 20m [")
-	iUpcoming := strings.Index(v, "CYCLE 2 - BREAK")
+	iUpcoming := strings.Index(v, "CYCLE 2 - NEXT")
 	iPast := strings.Index(v, "CYCLE 1 - DONE")
 	if iBar < 0 {
 		t.Fatalf("missing standalone break bar:\n%s", v)

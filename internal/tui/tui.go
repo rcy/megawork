@@ -669,8 +669,8 @@ func (m *Model) headerView() string {
 // after the notes and before the cycles.
 func (m *Model) bodyView() string {
 	var b strings.Builder
-	b.WriteString(m.phaseBar())
 	b.WriteString(m.sessionNotes())
+	b.WriteString(m.phaseBar())
 	if m.status.Phase == session.PhaseDone {
 		b.WriteString(m.debriefFeed())
 	}
@@ -843,7 +843,7 @@ func (m *Model) isCurrentCycle(n int) bool {
 	return m.status.Cycle == n
 }
 
-// cycleHeadline renders "CYCLE N - WORK - 23m [bar]" (or BREAK/REVIEW/PLANNED/DONE).
+// cycleHeadline renders "CYCLE N - WORK" (or NEXT/REVIEW/PLANNED/DONE).
 func (m *Model) cycleHeadline(i int, cyc session.Cycle) string {
 	n := i + 1
 	st := m.status
@@ -851,7 +851,7 @@ func (m *Model) cycleHeadline(i int, cyc session.Cycle) string {
 	case st.Phase == session.PhaseWork && st.Cycle == n:
 		return workPhaseStyle.Render(fmt.Sprintf("CYCLE %d - WORK", n))
 	case st.Phase == session.PhaseBreak && st.Cycle == n:
-		return breakPhaseStyle.Render(fmt.Sprintf("CYCLE %d - BREAK", n))
+		return breakPhaseStyle.Render(fmt.Sprintf("CYCLE %d - NEXT", n))
 	case st.Phase == session.PhaseReview && st.Cycle == n && cyc.Review == nil:
 		return workPhaseStyle.Render(fmt.Sprintf("CYCLE %d - REVIEW", n))
 	case cyc.Review != nil:
