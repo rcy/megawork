@@ -486,25 +486,67 @@ func TestEditPrepareDuringWork(t *testing.T) {
 		t.Fatalf("phase = %v, want work", m.phase)
 	}
 
-	// e opens the setup edit form instead of ending the session.
+	// e opens the cycle plan edit form; E opens the session plan edit form.
 	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
-	if m.editForm == nil {
-		t.Fatal("expected edit form after pressing e")
+	if m.editPlanForm == nil {
+		t.Fatal("expected cycle plan edit form after pressing e")
+	}
+	if m.editForm != nil {
+		t.Fatal("e should not open the session plan form")
 	}
 	if m.phase != session.PhaseWork {
 		t.Fatalf("phase after e = %v, want still work", m.phase)
 	}
+	if got := m.editPlanForm.fields[0].input.Value(); got != "target" {
+		t.Fatalf("prefilled target = %q, want target", got)
+	}
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if m.editPlanForm != nil {
+		t.Fatal("expected esc to cancel plan edit form")
+	}
+
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'E'}})
+	if m.editForm == nil {
+		t.Fatal("expected session plan edit form after pressing E")
+	}
+	if m.phase != session.PhaseWork {
+		t.Fatalf("phase after E = %v, want still work", m.phase)
+	}
 	if got := m.editForm.fields[0].input.Value(); got != "old goal" {
 		t.Fatalf("prefilled goal = %q, want old goal", got)
 	}
-	// Esc cancels.
 	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
 	if m.editForm != nil {
-		t.Fatal("expected esc to cancel edit form")
+		t.Fatal("expected esc to cancel session plan edit form")
 	}
 
-	// Edit and save.
+	// Edit the cycle plan and save.
 	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
+	m.editPlanForm.fields[0].input.SetValue("")
+	m.submitEditPlan()
+	if m.editPlanForm == nil || m.editPlanForm.errMsg == "" {
+		t.Fatal("expected empty target to be rejected")
+	}
+	m.editPlanForm.fields[0].input.SetValue("revised target")
+	m.editPlanForm.fields[1].input.SetValue("revised start")
+	m.editPlanForm.fields[3].input.SetValue("7")
+	m.editPlanForm.fields[4].input.SetValue("8")
+	m.submitEditPlan()
+	if m.editPlanForm != nil {
+		t.Fatal("expected plan edit form to close after save")
+	}
+	if got := m.state.Cycles[0].Plan.Target; got != "revised target" {
+		t.Fatalf("cycle target = %q, want revised target", got)
+	}
+	if m.phase != session.PhaseWork {
+		t.Fatalf("phase = %v, want work", m.phase)
+	}
+	if v := m.View(); !strings.Contains(v, "revised target") {
+		t.Fatalf("view missing revised target:\n%s", v)
+	}
+
+	// Edit the session plan and save.
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'E'}})
 	m.editForm.fields[0].input.SetValue("")
 	m.submitEditPrepare()
 	if m.editForm == nil || m.editForm.errMsg == "" {
@@ -514,7 +556,7 @@ func TestEditPrepareDuringWork(t *testing.T) {
 	m.editForm.fields[1].input.SetValue("new why")
 	m.submitEditPrepare()
 	if m.editForm != nil {
-		t.Fatal("expected edit form to close after save")
+		t.Fatal("expected session edit form to close after save")
 	}
 	if m.state.Prepare.Goal != "new goal" || m.state.Prepare.Why != "new why" {
 		t.Fatalf("prepare = %+v", m.state.Prepare)

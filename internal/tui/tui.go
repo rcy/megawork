@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -28,12 +29,13 @@ type Model struct {
 	now    time.Time
 	status session.Status
 
-	phase    session.Phase
-	cycle    int
-	form     *form
-	noteForm *form
-	editForm *form
-	confirm  string // "", "phase", or "session"
+	phase        session.Phase
+	cycle        int
+	form         *form
+	noteForm     *form
+	editForm     *form
+	editPlanForm *form
+	confirm      string // "", "phase", or "session"
 
 	width, height int
 	notice        string
@@ -159,6 +161,17 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
+		if m.editPlanForm != nil {
+			if msg.String() == "esc" {
+				m.editPlanForm = nil
+				return m, nil
+			}
+			submitted, cmd := m.editPlanForm.Update(msg)
+			if submitted {
+				return m, m.submitEditPlan()
+			}
+			return m, cmd
+		}
 		if m.editForm != nil {
 			if msg.String() == "esc" {
 				m.editForm = nil
@@ -202,10 +215,17 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			case "n":
 				m.noteForm = m.newNoteForm()
 				m.editForm = nil
+				m.editPlanForm = nil
 				return m, nil
 			case "e":
+				m.editPlanForm = m.newEditPlanForm()
+				m.noteForm = nil
+				m.editForm = nil
+				return m, nil
+			case "E":
 				m.editForm = m.newEditPrepareForm()
 				m.noteForm = nil
+				m.editPlanForm = nil
 				return m, nil
 			}
 		case session.PhaseBreak:
@@ -229,10 +249,17 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			case "n":
 				m.noteForm = m.newNoteForm()
 				m.editForm = nil
+				m.editPlanForm = nil
 				return m, nil
 			case "e":
+				m.editPlanForm = m.newEditPlanForm()
+				m.noteForm = nil
+				m.editForm = nil
+				return m, nil
+			case "E":
 				m.editForm = m.newEditPrepareForm()
 				m.noteForm = nil
+				m.editPlanForm = nil
 				return m, nil
 			}
 		case session.PhaseDone:
@@ -255,6 +282,7 @@ func (m *Model) refresh(now time.Time, ring bool) tea.Cmd {
 		prevPhase := m.phase
 		m.noteForm = nil
 		m.editForm = nil
+		m.editPlanForm = nil
 		m.confirm = ""
 		m.scroll = 0
 		keepForm := m.form != nil && prevPhase == session.PhaseBreak &&
@@ -359,6 +387,25 @@ func (m *Model) newNoteForm() *form {
 	return newForm([]fieldSpec{{fieldText, "Note"}})
 }
 
+func (m *Model) newEditPlanForm() *form {
+	idx := m.cycle - 1
+	if idx < 0 || idx >= len(m.state.Cycles) {
+		return m.planForm()
+	}
+	p := m.state.Cycles[idx].Plan
+	f := m.planForm()
+	f.fields[0].input.SetValue(p.Target)
+	f.fields[1].input.SetValue(p.GetStarted)
+	f.fields[2].input.SetValue(p.Hazards)
+	if p.Energy > 0 {
+		f.fields[3].input.SetValue(strconv.Itoa(p.Energy))
+	}
+	if p.Morale > 0 {
+		f.fields[4].input.SetValue(strconv.Itoa(p.Morale))
+	}
+	return f
+}
+
 func (m *Model) newEditPrepareForm() *form {
 	p := m.state.Prepare
 	f := m.prepareForm()
@@ -368,6 +415,39 @@ func (m *Model) newEditPrepareForm() *form {
 		}
 	}
 	return f
+}
+
+func (m *Model) submitEditPlan() tea.Cmd {
+	at := time.Now()
+	energy, err := m.editPlanForm.integer(3)
+	if err != nil {
+		m.editPlanForm.errMsg = err.Error()
+		return nil
+	}
+	morale, err := m.editPlanForm.integer(4)
+	if err != nil {
+		m.editPlanForm.errMsg = err.Error()
+		return nil
+	}
+	cmd := session.EditPlan{
+		ID:    m.app.ID(),
+		Cycle: m.cycle,
+		Plan: session.Plan{
+			Target:     m.editPlanForm.text(0),
+			GetStarted: m.editPlanForm.text(1),
+			Hazards:    m.editPlanForm.text(2),
+			Energy:     energy,
+			Morale:     morale,
+		},
+		At: at,
+	}
+	if err := m.app.Send(cmd); err != nil {
+		m.editPlanForm.errMsg = err.Error()
+		return nil
+	}
+	m.editPlanForm = nil
+	m.state = m.app.State()
+	return m.refresh(at, false)
 }
 
 func (m *Model) submitEditPrepare() tea.Cmd {
@@ -590,8 +670,11 @@ func (m *Model) inputView() string {
 	case session.PhaseWork:
 		if m.confirm != "" {
 			b.WriteString(m.confirmBox())
+		} else if m.editPlanForm != nil {
+			b.WriteString(sectionStyle.Render(fmt.Sprintf("EDIT PLAN — CYCLE %d", m.cycle)) + "\n\n")
+			b.WriteString(m.editPlanForm.View())
 		} else if m.editForm != nil {
-			b.WriteString(sectionStyle.Render("EDIT SETUP") + "\n\n")
+			b.WriteString(sectionStyle.Render("EDIT SESSION PLAN") + "\n\n")
 			b.WriteString(m.editForm.View())
 		} else if m.noteForm != nil {
 			b.WriteString(sectionStyle.Render(fmt.Sprintf("ADD NOTE — CYCLE %d", st.Cycle)) + "\n\n")
@@ -606,8 +689,11 @@ func (m *Model) inputView() string {
 			b.WriteString(m.form.View())
 		} else if m.confirm != "" {
 			b.WriteString(m.confirmBox())
+		} else if m.editPlanForm != nil {
+			b.WriteString(sectionStyle.Render(fmt.Sprintf("EDIT PLAN — CYCLE %d", m.cycle)) + "\n\n")
+			b.WriteString(m.editPlanForm.View())
 		} else if m.editForm != nil {
-			b.WriteString(sectionStyle.Render("EDIT SETUP") + "\n\n")
+			b.WriteString(sectionStyle.Render("EDIT SESSION PLAN") + "\n\n")
 			b.WriteString(m.editForm.View())
 		} else if m.noteForm != nil {
 			b.WriteString(sectionStyle.Render(fmt.Sprintf("ADD NOTE — CYCLE %d", st.Cycle)) + "\n\n")
@@ -640,12 +726,14 @@ func (m *Model) footerView() string {
 			help = "y/enter: end session · n/esc: cancel"
 		case m.confirm == "phase":
 			help = "y/enter: end phase · n/esc: cancel"
+		case m.editPlanForm != nil:
+			help = "tab/enter: next · shift+tab: back · enter on last field: save plan · esc: cancel · ctrl+c: quit"
 		case m.editForm != nil:
-			help = "tab/enter: next · shift+tab: back · enter on last field: save · esc: cancel · ctrl+c: quit"
+			help = "tab/enter: next · shift+tab: back · enter on last field: save session · esc: cancel · ctrl+c: quit"
 		case m.noteForm != nil:
 			help = "enter: save note · esc: cancel · ctrl+c: quit"
 		default:
-			help = "q: quit (resume later) · x: end phase · X: end session · n: add note · e: edit setup · ctrl+c: quit"
+			help = "q: quit (resume later) · x: end phase · X: end session · n: add note · e: edit plan · E: edit session · ctrl+c: quit"
 		}
 	case session.PhaseReview:
 		help = "tab/enter: next · shift+tab: back · enter on last field: save review and start break · ctrl+c: quit"
@@ -657,12 +745,14 @@ func (m *Model) footerView() string {
 			help = "y/enter: end session · n/esc: cancel"
 		case m.confirm == "phase":
 			help = "y/enter: end phase · n/esc: cancel"
+		case m.editPlanForm != nil:
+			help = "tab/enter: next · shift+tab: back · enter on last field: save plan · esc: cancel · ctrl+c: quit"
 		case m.editForm != nil:
-			help = "tab/enter: next · shift+tab: back · enter on last field: save · esc: cancel · ctrl+c: quit"
+			help = "tab/enter: next · shift+tab: back · enter on last field: save session · esc: cancel · ctrl+c: quit"
 		case m.noteForm != nil:
 			help = "enter: save note · esc: cancel · ctrl+c: quit"
 		default:
-			help = "q: quit (resume later) · x: end phase · X: end session · n: add note · e: edit setup · ctrl+c: quit"
+			help = "q: quit (resume later) · x: end phase · X: end session · n: add note · e: edit plan · E: edit session · ctrl+c: quit"
 		}
 	case session.PhaseDebrief:
 		help = "tab/enter: next · shift+tab: back · enter on last field: finish · ctrl+c: quit"

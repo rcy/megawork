@@ -83,6 +83,12 @@ type PrepareEdited struct {
 	At      time.Time
 }
 
+type PlanEdited struct {
+	Cycle int // 1-based
+	Plan  Plan
+	At    time.Time
+}
+
 type PhaseEnded struct {
 	Cycle int // 1-based cycle whose current phase ended early
 	At    time.Time
@@ -141,6 +147,15 @@ type EditPrepare struct {
 }
 
 func (c EditPrepare) AggregateID() uuid.UUID { return c.ID }
+
+type EditPlan struct {
+	ID    uuid.UUID
+	Cycle int
+	Plan  Plan
+	At    time.Time
+}
+
+func (c EditPlan) AggregateID() uuid.UUID { return c.ID }
 
 type EndPhase struct {
 	ID    uuid.UUID

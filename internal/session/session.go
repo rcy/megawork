@@ -130,6 +130,31 @@ func (s *Session) HandleCommand(cmd evoke.Command) ([]evoke.Event, error) {
 			At:     atOrNow(c.At),
 		}}, nil
 
+	case EditPlan:
+		if !st.Prepared {
+			return nil, ErrNotPrepared
+		}
+		if st.Ended {
+			return nil, ErrSessionEnded
+		}
+		if c.Cycle < 1 || c.Cycle > len(st.Cycles) {
+			return nil, fmt.Errorf("cannot edit plan of cycle %d: no such cycle", c.Cycle)
+		}
+		if strings.TrimSpace(c.Plan.Target) == "" {
+			return nil, errors.New("cycle target is required")
+		}
+		if err := checkRating("energy", c.Plan.Energy); err != nil {
+			return nil, err
+		}
+		if err := checkRating("morale", c.Plan.Morale); err != nil {
+			return nil, err
+		}
+		return []evoke.Event{PlanEdited{
+			Cycle: c.Cycle,
+			Plan:  c.Plan,
+			At:    atOrNow(c.At),
+		}}, nil
+
 	case RecordNote:
 		if !st.Prepared {
 			return nil, ErrNotPrepared

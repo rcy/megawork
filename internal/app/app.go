@@ -40,6 +40,7 @@ func Open(datadir string, work, breakDur time.Duration) (*App, error) {
 
 	evoke.RegisterEvent(fs, session.SessionPrepared{})
 	evoke.RegisterEvent(fs, session.PrepareEdited{})
+	evoke.RegisterEvent(fs, session.PlanEdited{})
 	evoke.RegisterEvent(fs, session.PhaseEnded{})
 	evoke.RegisterEvent(fs, session.CyclePlanned{})
 	evoke.RegisterEvent(fs, session.ReviewRecorded{})
@@ -80,6 +81,7 @@ func Open(datadir string, work, breakDur time.Duration) (*App, error) {
 	bus := evoke.NewCommandBus()
 	bus.RegisterHandler(session.PrepareSession{}, handler)
 	bus.RegisterHandler(session.EditPrepare{}, handler)
+	bus.RegisterHandler(session.EditPlan{}, handler)
 	bus.RegisterHandler(session.EndPhase{}, handler)
 	bus.RegisterHandler(session.PlanCycle{}, handler)
 	bus.RegisterHandler(session.RecordReview{}, handler)

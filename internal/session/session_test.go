@@ -355,3 +355,27 @@ func TestEndPhaseEarly(t *testing.T) {
 		t.Fatal("expected error ending phase while in plan")
 	}
 }
+
+func TestEditPlan(t *testing.T) {
+	t0 := time.Date(2026, 1, 2, 9, 0, 0, 0, time.UTC)
+	s := prepared(t, t0)
+	if _, err := s.HandleCommand(EditPlan{ID: testID, Cycle: 1, Plan: Plan{Target: "x", Energy: 5, Morale: 5}, At: t0}); err == nil {
+		t.Fatal("expected error editing plan of unplanned cycle")
+	}
+	apply(t, s, PlanCycle{ID: testID, Cycle: 1, Plan: Plan{Target: "orig", Energy: 5, Morale: 5}, At: t0})
+	if _, err := s.HandleCommand(EditPlan{ID: testID, Cycle: 1, Plan: Plan{Target: "  ", Energy: 5, Morale: 5}, At: t0}); err == nil {
+		t.Fatal("expected error for empty target")
+	}
+	if _, err := s.HandleCommand(EditPlan{ID: testID, Cycle: 1, Plan: Plan{Target: "x", Energy: 11, Morale: 5}, At: t0}); err == nil {
+		t.Fatal("expected error for energy > 10")
+	}
+	apply(t, s, EditPlan{ID: testID, Cycle: 1, Plan: Plan{Target: "revised", Energy: 7, Morale: 8}, At: t0.Add(time.Minute)})
+	got := s.State().Cycles[0].Plan
+	if got.Target != "revised" || got.Energy != 7 || got.Morale != 8 {
+		t.Fatalf("plan = %+v", got)
+	}
+	apply(t, s, EndSession{ID: testID, At: t0.Add(2 * time.Minute)})
+	if _, err := s.HandleCommand(EditPlan{ID: testID, Cycle: 1, Plan: Plan{Target: "x", Energy: 5, Morale: 5}, At: t0.Add(2 * time.Minute)}); !errors.Is(err, ErrSessionEnded) {
+		t.Fatalf("err after end = %v, want ErrSessionEnded", err)
+	}
+}
