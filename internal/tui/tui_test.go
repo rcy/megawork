@@ -392,8 +392,8 @@ func TestScratchNotesDuringWorkAndLater(t *testing.T) {
 	if m.state.Cycles[0].Plan.Notes != "first line\nsecond line" {
 		t.Fatalf("notes = %q", m.state.Cycles[0].Plan.Notes)
 	}
-	if v := m.View(); !strings.Contains(v, "notes:") || !strings.Contains(v, "first line") || !strings.Contains(v, "second line") {
-		t.Fatalf("work view missing notes:\n%s", v)
+	if v := m.View(); strings.Contains(v, "notes:") || !strings.Contains(v, "first line") || !strings.Contains(v, "second line") {
+		t.Fatalf("work view missing notes or has prefix:\n%s", v)
 	}
 
 	// esc cancels edits without changing the notes.
@@ -414,7 +414,7 @@ func TestScratchNotesDuringWorkAndLater(t *testing.T) {
 	if m.state.Cycles[0].Plan.Notes != "" {
 		t.Fatalf("notes should be cleared, got %q", m.state.Cycles[0].Plan.Notes)
 	}
-	if strings.Contains(m.View(), "notes:") {
+	if strings.Contains(m.View(), "first line") {
 		t.Fatalf("empty notes should not be shown:\n%s", m.View())
 	}
 
@@ -693,11 +693,11 @@ func TestFeedShowsOnlyCurrentCycle(t *testing.T) {
 		t.Fatalf("removed plan attributes should not be rendered:\n%s", body)
 	}
 	// Cycle notes render under their cycle header, not in the session header.
-	if !strings.Contains(body, "notes: note 10") || !strings.Contains(body, "notes: note 1") {
+	if !strings.Contains(body, "note 10") || !strings.Contains(body, "note 1") {
 		t.Fatalf("cycle notes missing from the feed:\n%s", body)
 	}
-	if strings.Contains(m.headerView(), "notes:") {
-		t.Fatalf("notes should not be in the session header:\n%s", m.headerView())
+	if strings.Contains(body, "notes:") {
+		t.Fatalf("notes should not have a prefix:\n%s", body)
 	}
 
 	// Pressing n opens the notes editor, anchored above the key hints.
@@ -825,8 +825,8 @@ func TestSessionCycleQuota(t *testing.T) {
 		t.Fatalf("cycles = %d, want 2", got)
 	}
 	// All planned cycles are shown as upcoming placeholders before they're planned.
-	if v := m.View(); !strings.Contains(v, "CYCLE 1: []") || !strings.Contains(v, "CYCLE 2: []") {
-		t.Fatalf("upcoming placeholders missing:\n%s", v)
+	if v := m.View(); !strings.Contains(v, "CYCLE 1: [plan]") || !strings.Contains(v, "CYCLE 2: []") {
+		t.Fatalf("upcoming placeholders/plan prompt missing:\n%s", v)
 	}
 
 	m.form.fields[0].input.SetValue("cycle 1")
@@ -848,6 +848,9 @@ func TestSessionCycleQuota(t *testing.T) {
 	}
 	if m.phase != session.PhaseBreak || m.form == nil {
 		t.Fatalf("phase=%v form=%v, want plan form for cycle 2", m.phase, m.form)
+	}
+	if v := m.View(); !strings.Contains(v, "CYCLE 2: [plan]") {
+		t.Fatalf("inline plan prompt missing during break:\n%s", v)
 	}
 
 	m.form.fields[0].input.SetValue("cycle 2")
@@ -871,7 +874,7 @@ func TestSessionCycleQuota(t *testing.T) {
 	if got := m.state.Prepare.Cycles; got != 3 {
 		t.Fatalf("cycles after accepting = %d, want 3", got)
 	}
-	if v := m.View(); !strings.Contains(v, "CYCLE 3: []") {
+	if v := m.View(); !strings.Contains(v, "CYCLE 3: [plan]") {
 		t.Fatalf("new upcoming cycle placeholder missing:\n%s", v)
 	}
 }

@@ -476,7 +476,6 @@ func (m *Model) newEditPlanForm() *form {
 	p := m.state.Cycles[idx].Plan
 	f := m.planForm()
 	f.fields[0].input.SetValue(p.Target)
-	f.fields[1].input.SetValue(p.Notes)
 	return f
 }
 
@@ -491,10 +490,14 @@ func (m *Model) newEditPrepareForm() *form {
 
 func (m *Model) submitEditPlan() tea.Cmd {
 	at := time.Now()
+	notes := ""
+	if m.cycle >= 1 && m.cycle <= len(m.state.Cycles) {
+		notes = m.state.Cycles[m.cycle-1].Plan.Notes
+	}
 	cmd := session.EditPlan{
 		ID:    m.app.ID(),
 		Cycle: m.cycle,
-		Plan:  session.Plan{Target: m.editPlanForm.text(0)},
+		Plan:  session.Plan{Target: m.editPlanForm.text(0), Notes: notes},
 		At:    at,
 	}
 	if err := m.app.Send(cmd); err != nil {
@@ -617,8 +620,7 @@ func (m *Model) prepareForm() *form {
 
 func (m *Model) planForm() *form {
 	return newForm([]fieldSpec{
-		{fieldText, "What am I trying to accomplish this cycle?"},
-		{fieldText, "Notes?"},
+		{fieldText, "Plan"},
 	})
 }
 
@@ -720,8 +722,7 @@ func (m *Model) inputView() string {
 		b.WriteString(faintStyle.Render("What do you want to accomplish in this work session?") + "\n\n")
 		b.WriteString(m.form.View())
 	case session.PhasePlan:
-		b.WriteString(sectionStyle.Render(fmt.Sprintf("CYCLE %d - PLAN", st.Cycle)) + "\n\n")
-		b.WriteString(m.form.View())
+		// Plan prompt is rendered inline in the cycle feed.
 	case session.PhaseWork:
 		if m.confirm != "" {
 			b.WriteString(m.confirmBox())
@@ -736,10 +737,7 @@ func (m *Model) inputView() string {
 		// Review prompt is rendered inline in the cycle feed.
 	case session.PhaseBreak:
 		if m.form != nil {
-			if !m.breakReviewPending() {
-				b.WriteString(sectionStyle.Render(fmt.Sprintf("CYCLE %d - PLAN", st.Cycle)) + "\n\n")
-				b.WriteString(m.form.View())
-			}
+			// Review and plan prompts render inline in the cycle feed.
 		} else if m.confirm != "" {
 			b.WriteString(m.confirmBox())
 		} else if m.editPlanForm != nil {
@@ -830,11 +828,7 @@ func (m *Model) cycleFeed() string {
 		block.WriteString(m.cycleHeadline(i, cyc) + "\n")
 		active := (st.Phase == session.PhaseWork || st.Phase == session.PhaseReview) && st.Cycle == n ||
 			(st.Phase == session.PhaseBreak && st.Cycle == n+1 && cyc.Review == nil)
-		if active {
-			block.WriteString(fieldLine("notes", cyc.Plan.Notes))
-		} else {
-			block.WriteString(fieldLineMuted("notes", cyc.Plan.Notes))
-		}
+		block.WriteString(notesBlock(cyc.Plan.Notes, !active))
 		reviewPending := cyc.Review == nil &&
 			((st.Phase == session.PhaseBreak && st.Cycle == n+1) ||
 				(st.Phase == session.PhaseReview && st.Cycle == n && n == len(m.state.Cycles)))
@@ -851,8 +845,20 @@ func (m *Model) cycleFeed() string {
 		blocks = append(blocks, breakPhaseStyle.Render("BREAK: "+m.phaseTimeLeft()))
 	}
 	// Remaining cycles from the session quota are shown as upcoming placeholders.
-	if quota := m.state.Prepare.Cycles; quota > 0 {
-		for n := len(m.state.Cycles) + 1; n <= quota; n++ {
+	hasPlanPrompt := m.form != nil && (st.Phase == session.PhasePlan ||
+		(st.Phase == session.PhaseBreak && !m.breakReviewPending()))
+	upper := m.state.Prepare.Cycles
+	if hasPlanPrompt && upper < st.Cycle {
+		upper = st.Cycle
+	}
+	for n := len(m.state.Cycles) + 1; n <= upper; n++ {
+		if hasPlanPrompt && n == st.Cycle {
+			line := workPhaseStyle.Render(fmt.Sprintf("CYCLE %d: [plan] ", n)) + m.form.fields[0].input.View()
+			if m.form.errMsg != "" {
+				line += "\n" + errStyle.Render("error: "+m.form.errMsg)
+			}
+			blocks = append(blocks, line)
+		} else {
 			blocks = append(blocks, faintStyle.Render(fmt.Sprintf("CYCLE %d: []", n)))
 		}
 	}
@@ -909,6 +915,24 @@ func fieldLine(label, value string) string {
 		return ""
 	}
 	return faintStyle.Render(label+": ") + valueStyle.Render(value) + "\n"
+}
+
+// notesBlock writes the cycle's notes directly below its headline, without a
+// label prefix. Past/upcoming notes are grayed.
+func notesBlock(notes string, muted bool) string {
+	text := strings.TrimRight(notes, "\n")
+	if strings.TrimSpace(text) == "" {
+		return ""
+	}
+	style := valueStyle
+	if muted {
+		style = faintStyle
+	}
+	var b strings.Builder
+	for _, line := range strings.Split(text, "\n") {
+		b.WriteString(style.Render(line) + "\n")
+	}
+	return b.String()
 }
 
 // fieldLineMuted renders a label: value line entirely in gray (planned cycle
