@@ -29,10 +29,8 @@ type Plan struct {
 
 // Review holds the answers to a cycle's REVIEW sheet.
 type Review struct {
-	CompletedTarget bool   // Completed cycle's target?
+	CompletedTarget bool   // Completed cycle's target (done?)
 	Noteworthy      string // Anything noteworthy?
-	Distractions    string // Any distractions?
-	Improve         string // Things to improve for next cycle?
 }
 
 // Note is a free-form note captured while a cycle is running. Cycle and Phase

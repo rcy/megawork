@@ -27,7 +27,10 @@ type App struct {
 	WorkDuration  time.Duration
 	BreakDuration time.Duration
 	sessionNumber int
+	defaultCycles int
 }
+
+const fallbackDefaultCycles = 6
 
 // Open opens the event store in datadir. If the most recent session is still
 // in progress it is resumed (with its stored cycle/break durations);
@@ -54,6 +57,7 @@ func Open(datadir string, work, breakDur time.Duration) (*App, error) {
 		closer:        fs,
 		WorkDuration:  work,
 		BreakDuration: breakDur,
+		defaultCycles: fallbackDefaultCycles,
 	}
 
 	dbg, ok := any(fs).(debugStore)
@@ -104,7 +108,17 @@ func Open(datadir string, work, breakDur time.Duration) (*App, error) {
 		return nil, err
 	}
 	if st.Debriefed {
-		// Previous session finished; start a new one.
+		// Previous session finished; default the next session's cycle count to
+		// how many cycles were completed (reviewed) last time.
+		done := 0
+		for _, cyc := range st.Cycles {
+			if cyc.Review != nil {
+				done++
+			}
+		}
+		if done > 0 {
+			a.defaultCycles = done
+		}
 		a.id = uuid.New()
 		a.sessionNumber++
 		return a, nil
@@ -135,6 +149,12 @@ func (a *App) ID() uuid.UUID {
 // active one.
 func (a *App) SessionNumber() int {
 	return a.sessionNumber
+}
+
+// DefaultCycles is the prefilled cycle count for a new session: the number of
+// cycles completed in the previous session, or 6 if there is none.
+func (a *App) DefaultCycles() int {
+	return a.defaultCycles
 }
 
 func (a *App) State() session.State {

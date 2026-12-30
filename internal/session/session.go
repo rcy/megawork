@@ -49,8 +49,8 @@ func (s *Session) HandleCommand(cmd evoke.Command) ([]evoke.Event, error) {
 		if strings.TrimSpace(c.Prepare.Goal) == "" {
 			return nil, errors.New("session goal is required")
 		}
-		if c.Prepare.Cycles < 0 {
-			return nil, errors.New("cycles must be zero or more")
+		if c.Prepare.Cycles < 1 {
+			return nil, errors.New("number of cycles must be at least 1")
 		}
 		wd := c.WorkDuration
 		if wd <= 0 {
@@ -77,8 +77,8 @@ func (s *Session) HandleCommand(cmd evoke.Command) ([]evoke.Event, error) {
 		if strings.TrimSpace(c.Prepare.Goal) == "" {
 			return nil, errors.New("session goal is required")
 		}
-		if c.Prepare.Cycles < 0 {
-			return nil, errors.New("cycles must be zero or more")
+		if c.Prepare.Cycles < 1 {
+			return nil, errors.New("number of cycles must be at least 1")
 		}
 		return []evoke.Event{PrepareEdited{
 			Prepare: c.Prepare,

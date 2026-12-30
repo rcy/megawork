@@ -331,20 +331,21 @@ func (m *Model) submit() tea.Cmd {
 
 	switch m.phase {
 	case session.PhasePrepare:
-		cycles, err := m.form.integer(5)
+		cycles, err := m.form.integer(1)
 		if err != nil {
 			m.form.errMsg = err.Error()
+			return nil
+		}
+		if cycles < 1 {
+			m.form.errMsg = "number of cycles must be at least 1"
 			return nil
 		}
 		cmd = session.PrepareSession{
 			ID: id,
 			Prepare: session.Prepare{
 				Goal:   m.form.text(0),
-				Why:    m.form.text(1),
-				Done:   m.form.text(2),
-				Risks:  m.form.text(3),
-				Notes:  m.form.text(4),
 				Cycles: cycles,
+				Notes:  m.form.text(2),
 			},
 			WorkDuration:  m.app.WorkDuration,
 			BreakDuration: m.app.BreakDuration,
@@ -368,8 +369,6 @@ func (m *Model) submit() tea.Cmd {
 				Review: session.Review{
 					CompletedTarget: m.form.boolean(0),
 					Noteworthy:      m.form.text(1),
-					Distractions:    m.form.text(2),
-					Improve:         m.form.text(3),
 				},
 				At: at,
 			}
@@ -391,8 +390,6 @@ func (m *Model) submit() tea.Cmd {
 			Review: session.Review{
 				CompletedTarget: m.form.boolean(0),
 				Noteworthy:      m.form.text(1),
-				Distractions:    m.form.text(2),
-				Improve:         m.form.text(3),
 			},
 			At: at,
 		}
@@ -478,14 +475,9 @@ func (m *Model) newEditPlanForm() *form {
 func (m *Model) newEditPrepareForm() *form {
 	p := m.state.Prepare
 	f := m.prepareForm()
-	for i, v := range []string{p.Goal, p.Why, p.Done, p.Risks, p.Notes} {
-		if v != "" {
-			f.fields[i].input.SetValue(v)
-		}
-	}
-	if p.Cycles > 0 {
-		f.fields[5].input.SetValue(fmt.Sprintf("%d", p.Cycles))
-	}
+	f.fields[0].input.SetValue(p.Goal)
+	f.fields[1].input.SetValue(fmt.Sprintf("%d", p.Cycles))
+	f.fields[2].input.SetValue(p.Notes)
 	return f
 }
 
@@ -511,20 +503,21 @@ func (m *Model) submitEditPlan() tea.Cmd {
 
 func (m *Model) submitEditPrepare() tea.Cmd {
 	at := time.Now()
-	cycles, err := m.editForm.integer(5)
+	cycles, err := m.editForm.integer(1)
 	if err != nil {
 		m.editForm.errMsg = err.Error()
+		return nil
+	}
+	if cycles < 1 {
+		m.editForm.errMsg = "number of cycles must be at least 1"
 		return nil
 	}
 	cmd := session.EditPrepare{
 		ID: m.app.ID(),
 		Prepare: session.Prepare{
 			Goal:   m.editForm.text(0),
-			Why:    m.editForm.text(1),
-			Done:   m.editForm.text(2),
-			Risks:  m.editForm.text(3),
-			Notes:  m.editForm.text(4),
 			Cycles: cycles,
+			Notes:  m.editForm.text(2),
 		},
 		At: at,
 	}
@@ -579,10 +572,8 @@ func (m *Model) breakReviewPending() bool {
 
 func (m *Model) reviewForm() *form {
 	return newForm([]fieldSpec{
-		{fieldBool, "Completed cycle's target? (y/n or space)"},
+		{fieldBool, "Done? (y/n or space)"},
 		{fieldText, "Anything noteworthy?"},
-		{fieldText, "Any distractions?"},
-		{fieldText, "Things to improve for next cycle?"},
 	})
 }
 
@@ -616,14 +607,11 @@ func (m *Model) formFor(phase session.Phase) *form {
 
 func (m *Model) prepareForm() *form {
 	f := newForm([]fieldSpec{
-		{fieldText, "What am I trying to accomplish?"},
-		{fieldText, "Why is this important and valuable?"},
-		{fieldText, "How will I know this is complete?"},
-		{fieldText, "Any risks / hazards? Potential distractions, procrastination, etc."},
-		{fieldText, "Anything else noteworthy?"},
-		{fieldInt, "How many cycles?"},
+		{fieldText, "What is my goal?"},
+		{fieldInt, "Number of cycles?"},
+		{fieldText, "Notes?"},
 	})
-	f.fields[5].input.SetValue("1")
+	f.fields[1].input.SetValue(fmt.Sprintf("%d", m.app.DefaultCycles()))
 	return f
 }
 
@@ -686,16 +674,6 @@ func (m *Model) headerView() string {
 	} else {
 		b.WriteString(titleStyle.Render(fmt.Sprintf("SESSION %d: ", m.app.SessionNumber())) + valueStyle.Render(goal) + "\n")
 	}
-	for _, kv := range []struct{ k, v string }{
-		{"done when", m.state.Prepare.Done},
-		{"why", m.state.Prepare.Why},
-		{"risks", m.state.Prepare.Risks},
-	} {
-		if strings.TrimSpace(kv.v) == "" {
-			continue
-		}
-		b.WriteString(faintStyle.Render("  "+kv.k+": ") + valueStyle.Render(kv.v) + "\n")
-	}
 	// Notes are session-level scratch text; render them multi-line.
 	if notes := strings.TrimRight(m.state.Prepare.Notes, "\n"); strings.TrimSpace(notes) != "" {
 		lines := strings.Split(notes, "\n")
@@ -744,7 +722,7 @@ func (m *Model) inputView() string {
 
 	switch st.Phase {
 	case session.PhasePrepare:
-		b.WriteString(sectionStyle.Render("PREPARE") + "\n")
+		b.WriteString(sectionStyle.Render("SESSION PREP") + "\n")
 		b.WriteString(faintStyle.Render("What do you want to accomplish in this work session?") + "\n\n")
 		b.WriteString(m.form.View())
 	case session.PhasePlan:

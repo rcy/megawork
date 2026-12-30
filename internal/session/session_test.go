@@ -29,7 +29,7 @@ func prepared(t *testing.T, t0 time.Time) *Session {
 	s := New(testID)
 	apply(t, s, PrepareSession{
 		ID:      testID,
-		Prepare: Prepare{Goal: "write the program"},
+		Prepare: Prepare{Goal: "write the program", Cycles: 1},
 		At:      t0,
 	})
 	return s
@@ -125,8 +125,11 @@ func TestCommandValidation(t *testing.T) {
 
 	t.Run("prepare requires goal", func(t *testing.T) {
 		s := New(testID)
-		if _, err := s.HandleCommand(PrepareSession{ID: testID, At: t0}); err == nil {
+		if _, err := s.HandleCommand(PrepareSession{ID: testID, Prepare: Prepare{Cycles: 1}, At: t0}); err == nil {
 			t.Fatal("expected error for empty goal")
+		}
+		if _, err := s.HandleCommand(PrepareSession{ID: testID, Prepare: Prepare{Goal: "g", Cycles: 0}, At: t0}); err == nil {
+			t.Fatal("expected error for zero cycles")
 		}
 	})
 
@@ -288,12 +291,12 @@ func TestEditPrepare(t *testing.T) {
 	if _, err := s.HandleCommand(EditPrepare{ID: testID, Prepare: Prepare{Goal: "x"}, At: t0}); !errors.Is(err, ErrNotPrepared) {
 		t.Fatalf("err before prepare = %v, want ErrNotPrepared", err)
 	}
-	apply(t, s, PrepareSession{ID: testID, Prepare: Prepare{Goal: "old"}, At: t0})
+	apply(t, s, PrepareSession{ID: testID, Prepare: Prepare{Goal: "old", Cycles: 1}, At: t0})
 	if _, err := s.HandleCommand(EditPrepare{ID: testID, Prepare: Prepare{Goal: " "}, At: t0}); err == nil {
 		t.Fatal("expected error for empty goal")
 	}
-	apply(t, s, EditPrepare{ID: testID, Prepare: Prepare{Goal: "new", Why: "why"}, At: t0.Add(time.Minute)})
-	if got := s.State().Prepare; got.Goal != "new" || got.Why != "why" {
+	apply(t, s, EditPrepare{ID: testID, Prepare: Prepare{Goal: "new", Cycles: 2, Notes: "notes"}, At: t0.Add(time.Minute)})
+	if got := s.State().Prepare; got.Goal != "new" || got.Cycles != 2 || got.Notes != "notes" {
 		t.Fatalf("prepare = %+v", got)
 	}
 	if got := s.State().StatusAt(t0.Add(time.Minute)).Phase; got != PhasePlan {
@@ -386,7 +389,7 @@ func TestEditNotes(t *testing.T) {
 	if _, err := s.HandleCommand(EditNotes{ID: testID, Text: "x", At: t0}); !errors.Is(err, ErrNotPrepared) {
 		t.Fatalf("err before prepare = %v, want ErrNotPrepared", err)
 	}
-	apply(t, s, PrepareSession{ID: testID, Prepare: Prepare{Goal: "g"}, At: t0})
+	apply(t, s, PrepareSession{ID: testID, Prepare: Prepare{Goal: "g", Cycles: 1}, At: t0})
 	apply(t, s, EditNotes{ID: testID, Text: "first line\nsecond line", At: t0.Add(time.Minute)})
 	if got := s.State().Prepare.Notes; got != "first line\nsecond line" {
 		t.Fatalf("notes = %q", got)
