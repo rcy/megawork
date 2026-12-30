@@ -53,7 +53,7 @@ func TestPrepareSubmitAdvancesToPlan(t *testing.T) {
 	}
 }
 
-func TestPlanFormValidatesRatings(t *testing.T) {
+func TestPlanFormRequiresTarget(t *testing.T) {
 	a, err := app.Open(t.TempDir(), session.DefaultWorkDuration, session.DefaultBreakDuration)
 	if err != nil {
 		t.Fatal(err)
@@ -65,12 +65,9 @@ func TestPlanFormValidatesRatings(t *testing.T) {
 	m.form.fields[0].input.SetValue("goal")
 	m.submit()
 
-	m.form.fields[0].input.SetValue("cycle target")
-	m.form.fields[3].input.SetValue("11")
-	m.form.fields[4].input.SetValue("5")
 	m.submit()
 	if m.form.errMsg == "" {
-		t.Fatal("expected validation error for energy > 10")
+		t.Fatal("expected validation error for empty target")
 	}
 	if m.phase != session.PhasePlan {
 		t.Fatalf("phase = %v, want still plan", m.phase)
@@ -106,8 +103,6 @@ func TestFullCycleFlow(t *testing.T) {
 	view()
 	planForm := m.form
 	planForm.fields[0].input.SetValue("write tui")
-	planForm.fields[3].input.SetValue("7")
-	planForm.fields[4].input.SetValue("8")
 	m.submit()
 	if planForm.errMsg != "" || m.phase != session.PhaseWork || m.cycle != 1 {
 		t.Fatalf("after plan 1: err=%q phase=%v cycle=%d", planForm.errMsg, m.phase, m.cycle)
@@ -137,8 +132,6 @@ func TestFullCycleFlow(t *testing.T) {
 	// Plan cycle 2 during the break
 	planForm2 := m.form
 	planForm2.fields[0].input.SetValue("second cycle")
-	planForm2.fields[3].input.SetValue("5")
-	planForm2.fields[4].input.SetValue("5")
 	m.submit()
 	if planForm2.errMsg != "" || m.phase != session.PhaseBreak || m.cycle != 2 {
 		t.Fatalf("after plan 2 during break: err=%q phase=%v cycle=%d", planForm2.errMsg, m.phase, m.cycle)
@@ -190,8 +183,6 @@ func TestPlanFormPreservedWhenBreakEnds(t *testing.T) {
 	m.form.fields[0].input.SetValue("goal")
 	m.submit()
 	m.form.fields[0].input.SetValue("target")
-	m.form.fields[3].input.SetValue("5")
-	m.form.fields[4].input.SetValue("5")
 	m.submit()
 
 	m.refresh(time.Now().Add(work+time.Second), false)
@@ -226,8 +217,6 @@ func TestResumeMidWork(t *testing.T) {
 	m.form.fields[0].input.SetValue("goal")
 	m.submit()
 	m.form.fields[0].input.SetValue("target")
-	m.form.fields[3].input.SetValue("5")
-	m.form.fields[4].input.SetValue("5")
 	m.submit()
 	id := a.ID()
 	if err := a.Close(); err != nil {
@@ -301,8 +290,6 @@ func TestStatusAndTitleOSC7501(t *testing.T) {
 
 	// Plan -> work: working with minutes remaining in status message and title.
 	m.form.fields[0].input.SetValue("target")
-	m.form.fields[3].input.SetValue("5")
-	m.form.fields[4].input.SetValue("5")
 	m.submit()
 	want += oscStatus("working", "30m left") + oscTitle("30m work")
 	if got := out.String(); got != want {
@@ -333,8 +320,6 @@ func TestStatusAndTitleOSC7501(t *testing.T) {
 
 	// Planning next cycle during break leaves the timer running -> working.
 	m.form.fields[0].input.SetValue("next")
-	m.form.fields[3].input.SetValue("5")
-	m.form.fields[4].input.SetValue("5")
 	m.submit()
 	want += oscStatus("working", "break 10m left") + oscTitle("10m break")
 	if got := out.String(); got != want {
@@ -375,8 +360,6 @@ func TestScratchNotesDuringWorkAndLater(t *testing.T) {
 	m.form.fields[0].input.SetValue("goal")
 	m.submit()
 	m.form.fields[0].input.SetValue("target")
-	m.form.fields[3].input.SetValue("5")
-	m.form.fields[4].input.SetValue("5")
 	m.submit()
 	if m.phase != session.PhaseWork {
 		t.Fatalf("phase = %v, want work", m.phase)
@@ -444,8 +427,6 @@ func TestScratchNotesDuringWorkAndLater(t *testing.T) {
 	}
 
 	m.form.fields[0].input.SetValue("next")
-	m.form.fields[3].input.SetValue("5")
-	m.form.fields[4].input.SetValue("5")
 	m.submit()
 	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'X'}})
 	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
@@ -480,8 +461,6 @@ func TestEditPrepareDuringWork(t *testing.T) {
 	m.form.fields[0].input.SetValue("old goal")
 	m.submit()
 	m.form.fields[0].input.SetValue("target")
-	m.form.fields[3].input.SetValue("5")
-	m.form.fields[4].input.SetValue("5")
 	m.submit()
 	if m.phase != session.PhaseWork {
 		t.Fatalf("phase = %v, want work", m.phase)
@@ -530,8 +509,6 @@ func TestEditPrepareDuringWork(t *testing.T) {
 	}
 	m.editPlanForm.fields[0].input.SetValue("revised target")
 	m.editPlanForm.fields[1].input.SetValue("revised start")
-	m.editPlanForm.fields[3].input.SetValue("7")
-	m.editPlanForm.fields[4].input.SetValue("8")
 	m.submitEditPlan()
 	if m.editPlanForm != nil {
 		t.Fatal("expected plan edit form to close after save")
@@ -602,8 +579,6 @@ func TestEndPhaseKey(t *testing.T) {
 	m.form.fields[0].input.SetValue("goal")
 	m.submit()
 	m.form.fields[0].input.SetValue("target")
-	m.form.fields[3].input.SetValue("5")
-	m.form.fields[4].input.SetValue("5")
 	m.submit()
 	if m.phase != session.PhaseWork {
 		t.Fatalf("phase = %v, want work", m.phase)
@@ -649,7 +624,7 @@ func TestFeedShowsOnlyCurrentCycle(t *testing.T) {
 	var cycles []session.Cycle
 	for i := 0; i < 10; i++ {
 		cyc := session.Cycle{
-			Plan: session.Plan{Target: fmt.Sprintf("target %d", i+1), Energy: 5, Morale: 5},
+			Plan: session.Plan{Target: fmt.Sprintf("target %d", i+1), GetStarted: "start"},
 		}
 		if i < 9 {
 			cyc.Review = &session.Review{CompletedTarget: true}
@@ -696,8 +671,11 @@ func TestFeedShowsOnlyCurrentCycle(t *testing.T) {
 	if strings.Index(body, "CYCLE 1: [done] target 1") > strings.Index(body, "CYCLE 10: [work:") {
 		t.Fatalf("cycles should be in ascending order:\n%s", body)
 	}
-	if !strings.Contains(body, "energy: 5") || !strings.Contains(body, "morale: 5") {
+	if !strings.Contains(body, "start: start") {
 		t.Fatalf("active cycle attributes missing:\n%s", body)
+	}
+	if strings.Contains(body, "energy:") || strings.Contains(body, "morale:") {
+		t.Fatalf("energy/morale should not be rendered:\n%s", body)
 	}
 	// Notes render in the session header, not in the cycle feed.
 	if !strings.Contains(m.headerView(), "notes:") || !strings.Contains(m.headerView(), "note 1") || !strings.Contains(m.headerView(), "note 2") {
@@ -737,8 +715,6 @@ func TestBreakCycleOrdering(t *testing.T) {
 	m.form.fields[0].input.SetValue("goal")
 	m.submit()
 	m.form.fields[0].input.SetValue("cycle 1")
-	m.form.fields[3].input.SetValue("5")
-	m.form.fields[4].input.SetValue("5")
 	m.submit()
 
 	// End work into review, save review -> break with next plan form.
@@ -751,8 +727,7 @@ func TestBreakCycleOrdering(t *testing.T) {
 
 	// Plan cycle 2 during the break.
 	m.form.fields[0].input.SetValue("cycle 2")
-	m.form.fields[3].input.SetValue("5")
-	m.form.fields[4].input.SetValue("5")
+	m.form.fields[1].input.SetValue("start 2")
 	m.submit()
 	if m.phase != session.PhaseBreak {
 		t.Fatalf("phase = %v, want break", m.phase)
@@ -770,7 +745,10 @@ func TestBreakCycleOrdering(t *testing.T) {
 		t.Fatalf("expected order: done cycle, BREAK, planned cycle:\n%s", v)
 	}
 	// The planned cycle shows its plan items (all gray during break).
-	if strings.Contains(v, "target: cycle 2") || !strings.Contains(v, "energy: 5") {
+	if strings.Contains(v, "target: cycle 2") || !strings.Contains(v, "start: start 2") {
 		t.Fatalf("planned cycle attributes wrong during break:\n%s", v)
+	}
+	if strings.Contains(v, "energy:") || strings.Contains(v, "morale:") {
+		t.Fatalf("energy/morale should not be rendered:\n%s", v)
 	}
 }

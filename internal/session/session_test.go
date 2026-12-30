@@ -53,7 +53,7 @@ func TestFlowThroughPhases(t *testing.T) {
 	}
 
 	planAt := t0.Add(time.Minute)
-	apply(t, s, PlanCycle{ID: testID, Cycle: 1, Plan: Plan{Target: "do it", Energy: 7, Morale: 5}, At: planAt})
+	apply(t, s, PlanCycle{ID: testID, Cycle: 1, Plan: Plan{Target: "do it"}, At: planAt})
 	st = s.State()
 
 	mid := planAt.Add(10 * time.Minute)
@@ -86,7 +86,7 @@ func TestFlowThroughPhases(t *testing.T) {
 	}
 
 	planAt2 := reviewAt.Add(2 * time.Minute)
-	apply(t, s, PlanCycle{ID: testID, Cycle: 2, Plan: Plan{Target: "again", Energy: 8, Morale: 8}, At: planAt2})
+	apply(t, s, PlanCycle{ID: testID, Cycle: 2, Plan: Plan{Target: "again"}, At: planAt2})
 	st = s.State()
 
 	status = st.StatusAt(planAt2.Add(time.Minute))
@@ -133,19 +133,16 @@ func TestCommandValidation(t *testing.T) {
 		}
 	})
 
-	t.Run("plan requires target and valid ratings", func(t *testing.T) {
+	t.Run("plan requires target", func(t *testing.T) {
 		s := prepared(t, t0)
-		if _, err := s.HandleCommand(PlanCycle{ID: testID, Cycle: 1, Plan: Plan{Energy: 5, Morale: 5}, At: t0}); err == nil {
+		if _, err := s.HandleCommand(PlanCycle{ID: testID, Cycle: 1, Plan: Plan{}, At: t0}); err == nil {
 			t.Fatal("expected error for empty target")
-		}
-		if _, err := s.HandleCommand(PlanCycle{ID: testID, Cycle: 1, Plan: Plan{Target: "x", Energy: 11, Morale: 5}, At: t0}); err == nil {
-			t.Fatal("expected error for energy > 10")
 		}
 	})
 
 	t.Run("cycle must be next in order", func(t *testing.T) {
 		s := prepared(t, t0)
-		_, err := s.HandleCommand(PlanCycle{ID: testID, Cycle: 2, Plan: Plan{Target: "x", Energy: 5, Morale: 5}, At: t0})
+		_, err := s.HandleCommand(PlanCycle{ID: testID, Cycle: 2, Plan: Plan{Target: "x"}, At: t0})
 		if err == nil {
 			t.Fatal("expected error for out-of-order cycle")
 		}
@@ -161,7 +158,7 @@ func TestCommandValidation(t *testing.T) {
 
 	t.Run("cycle cannot be reviewed twice", func(t *testing.T) {
 		s := prepared(t, t0)
-		apply(t, s, PlanCycle{ID: testID, Cycle: 1, Plan: Plan{Target: "x", Energy: 5, Morale: 5}, At: t0})
+		apply(t, s, PlanCycle{ID: testID, Cycle: 1, Plan: Plan{Target: "x"}, At: t0})
 		apply(t, s, RecordReview{ID: testID, Cycle: 1, Review: Review{}, At: t0.Add(time.Hour)})
 		if _, err := s.HandleCommand(RecordReview{ID: testID, Cycle: 1, Review: Review{}, At: t0.Add(time.Hour)}); err == nil {
 			t.Fatal("expected error for double review")
@@ -170,10 +167,10 @@ func TestCommandValidation(t *testing.T) {
 
 	t.Run("next cycle can be planned during break", func(t *testing.T) {
 		s := prepared(t, t0)
-		apply(t, s, PlanCycle{ID: testID, Cycle: 1, Plan: Plan{Target: "x", Energy: 5, Morale: 5}, At: t0})
+		apply(t, s, PlanCycle{ID: testID, Cycle: 1, Plan: Plan{Target: "x"}, At: t0})
 		reviewAt := t0.Add(31 * time.Minute)
 		apply(t, s, RecordReview{ID: testID, Cycle: 1, Review: Review{}, At: reviewAt})
-		apply(t, s, PlanCycle{ID: testID, Cycle: 2, Plan: Plan{Target: "y", Energy: 5, Morale: 5}, At: reviewAt.Add(5 * time.Minute)})
+		apply(t, s, PlanCycle{ID: testID, Cycle: 2, Plan: Plan{Target: "y"}, At: reviewAt.Add(5 * time.Minute)})
 		if got := s.State().StatusAt(reviewAt.Add(5 * time.Minute)); got.Phase != PhaseBreak {
 			t.Fatalf("phase during break = %v, want break", got.Phase)
 		}
@@ -184,11 +181,11 @@ func TestCommandValidation(t *testing.T) {
 
 	t.Run("next cycle can be planned after break", func(t *testing.T) {
 		s := prepared(t, t0)
-		apply(t, s, PlanCycle{ID: testID, Cycle: 1, Plan: Plan{Target: "x", Energy: 5, Morale: 5}, At: t0})
+		apply(t, s, PlanCycle{ID: testID, Cycle: 1, Plan: Plan{Target: "x"}, At: t0})
 		reviewAt := t0.Add(31 * time.Minute)
 		apply(t, s, RecordReview{ID: testID, Cycle: 1, Review: Review{}, At: reviewAt})
 		planAt := reviewAt.Add(DefaultBreakDuration + time.Minute)
-		apply(t, s, PlanCycle{ID: testID, Cycle: 2, Plan: Plan{Target: "y", Energy: 5, Morale: 5}, At: planAt})
+		apply(t, s, PlanCycle{ID: testID, Cycle: 2, Plan: Plan{Target: "y"}, At: planAt})
 		got := s.State().StatusAt(planAt.Add(time.Minute))
 		if got.Phase != PhaseWork || got.Cycle != 2 {
 			t.Fatalf("after late plan = %+v, want work cycle 2", got)
@@ -209,7 +206,7 @@ func TestCommandValidation(t *testing.T) {
 	t.Run("cannot workout session after end", func(t *testing.T) {
 		s := prepared(t, t0)
 		apply(t, s, EndSession{ID: testID, At: t0})
-		if _, err := s.HandleCommand(PlanCycle{ID: testID, Cycle: 1, Plan: Plan{Target: "x", Energy: 5, Morale: 5}, At: t0}); !errors.Is(err, ErrSessionEnded) {
+		if _, err := s.HandleCommand(PlanCycle{ID: testID, Cycle: 1, Plan: Plan{Target: "x"}, At: t0}); !errors.Is(err, ErrSessionEnded) {
 			t.Fatalf("err = %v, want ErrSessionEnded", err)
 		}
 	})
@@ -226,7 +223,7 @@ func TestReplay(t *testing.T) {
 	t0 := time.Date(2026, 1, 2, 9, 0, 0, 0, time.UTC)
 	recs := []evoke.RecordedEvent{
 		{Event: SessionPrepared{Prepare: Prepare{Goal: "g"}, WorkDuration: DefaultWorkDuration, BreakDuration: DefaultBreakDuration, At: t0}},
-		{Event: CyclePlanned{Cycle: 1, Plan: Plan{Target: "t1", Energy: 3, Morale: 4}, At: t0}},
+		{Event: CyclePlanned{Cycle: 1, Plan: Plan{Target: "t1"}, At: t0}},
 		{Event: ReviewRecorded{Cycle: 1, Review: Review{CompletedTarget: true}, At: t0.Add(time.Hour)}},
 	}
 	st, err := Replay(recs)
@@ -247,7 +244,7 @@ func TestRecordNote(t *testing.T) {
 	if _, err := s.HandleCommand(RecordNote{ID: testID, Cycle: 1, Text: "no cycle yet", At: t0}); err == nil {
 		t.Fatal("expected error noting unplanned cycle")
 	}
-	apply(t, s, PlanCycle{ID: testID, Cycle: 1, Plan: Plan{Target: "x", Energy: 5, Morale: 5}, At: t0})
+	apply(t, s, PlanCycle{ID: testID, Cycle: 1, Plan: Plan{Target: "x"}, At: t0})
 	if _, err := s.HandleCommand(RecordNote{ID: testID, Cycle: 1, Text: "   ", At: t0}); err == nil {
 		t.Fatal("expected error for empty note")
 	}
@@ -268,7 +265,7 @@ func TestReplayNotes(t *testing.T) {
 	t0 := time.Date(2026, 1, 2, 9, 0, 0, 0, time.UTC)
 	recs := []evoke.RecordedEvent{
 		{Event: SessionPrepared{Prepare: Prepare{Goal: "g"}, WorkDuration: DefaultWorkDuration, BreakDuration: DefaultBreakDuration, At: t0}},
-		{Event: CyclePlanned{Cycle: 1, Plan: Plan{Target: "t1", Energy: 3, Morale: 4}, At: t0}},
+		{Event: CyclePlanned{Cycle: 1, Plan: Plan{Target: "t1"}, At: t0}},
 		{Event: NoteRecorded{Cycle: 1, Text: "note one", At: t0.Add(time.Minute)}},
 	}
 	st, err := Replay(recs)
@@ -310,7 +307,7 @@ func TestEndPhaseEarly(t *testing.T) {
 		t.Fatal("expected error ending phase while waiting to plan")
 	}
 	planAt := t0.Add(time.Minute)
-	apply(t, s, PlanCycle{ID: testID, Cycle: 1, Plan: Plan{Target: "x", Energy: 5, Morale: 5}, At: planAt})
+	apply(t, s, PlanCycle{ID: testID, Cycle: 1, Plan: Plan{Target: "x"}, At: planAt})
 
 	// Ending work early moves straight to review.
 	endWork := planAt.Add(5 * time.Minute)
@@ -326,7 +323,7 @@ func TestEndPhaseEarly(t *testing.T) {
 	reviewAt := endWork.Add(time.Minute)
 	apply(t, s, RecordReview{ID: testID, Cycle: 1, Review: Review{}, At: reviewAt})
 	plan2At := reviewAt.Add(time.Minute)
-	apply(t, s, PlanCycle{ID: testID, Cycle: 2, Plan: Plan{Target: "y", Energy: 5, Morale: 5}, At: plan2At})
+	apply(t, s, PlanCycle{ID: testID, Cycle: 2, Plan: Plan{Target: "y"}, At: plan2At})
 	endBreak := reviewAt.Add(2 * time.Minute)
 	apply(t, s, EndPhase{ID: testID, Cycle: 2, At: endBreak})
 	status := s.State().StatusAt(endBreak)
@@ -359,23 +356,20 @@ func TestEndPhaseEarly(t *testing.T) {
 func TestEditPlan(t *testing.T) {
 	t0 := time.Date(2026, 1, 2, 9, 0, 0, 0, time.UTC)
 	s := prepared(t, t0)
-	if _, err := s.HandleCommand(EditPlan{ID: testID, Cycle: 1, Plan: Plan{Target: "x", Energy: 5, Morale: 5}, At: t0}); err == nil {
+	if _, err := s.HandleCommand(EditPlan{ID: testID, Cycle: 1, Plan: Plan{Target: "x"}, At: t0}); err == nil {
 		t.Fatal("expected error editing plan of unplanned cycle")
 	}
-	apply(t, s, PlanCycle{ID: testID, Cycle: 1, Plan: Plan{Target: "orig", Energy: 5, Morale: 5}, At: t0})
-	if _, err := s.HandleCommand(EditPlan{ID: testID, Cycle: 1, Plan: Plan{Target: "  ", Energy: 5, Morale: 5}, At: t0}); err == nil {
+	apply(t, s, PlanCycle{ID: testID, Cycle: 1, Plan: Plan{Target: "orig"}, At: t0})
+	if _, err := s.HandleCommand(EditPlan{ID: testID, Cycle: 1, Plan: Plan{Target: "  "}, At: t0}); err == nil {
 		t.Fatal("expected error for empty target")
 	}
-	if _, err := s.HandleCommand(EditPlan{ID: testID, Cycle: 1, Plan: Plan{Target: "x", Energy: 11, Morale: 5}, At: t0}); err == nil {
-		t.Fatal("expected error for energy > 10")
-	}
-	apply(t, s, EditPlan{ID: testID, Cycle: 1, Plan: Plan{Target: "revised", Energy: 7, Morale: 8}, At: t0.Add(time.Minute)})
+	apply(t, s, EditPlan{ID: testID, Cycle: 1, Plan: Plan{Target: "revised"}, At: t0.Add(time.Minute)})
 	got := s.State().Cycles[0].Plan
-	if got.Target != "revised" || got.Energy != 7 || got.Morale != 8 {
+	if got.Target != "revised" {
 		t.Fatalf("plan = %+v", got)
 	}
 	apply(t, s, EndSession{ID: testID, At: t0.Add(2 * time.Minute)})
-	if _, err := s.HandleCommand(EditPlan{ID: testID, Cycle: 1, Plan: Plan{Target: "x", Energy: 5, Morale: 5}, At: t0.Add(2 * time.Minute)}); !errors.Is(err, ErrSessionEnded) {
+	if _, err := s.HandleCommand(EditPlan{ID: testID, Cycle: 1, Plan: Plan{Target: "x"}, At: t0.Add(2 * time.Minute)}); !errors.Is(err, ErrSessionEnded) {
 		t.Fatalf("err after end = %v, want ErrSessionEnded", err)
 	}
 }

@@ -18,7 +18,7 @@ func TestResumeAndNewSession(t *testing.T) {
 	if err := a.Send(session.PrepareSession{ID: a.ID(), Prepare: session.Prepare{Goal: "g"}, At: now}); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.Send(session.PlanCycle{ID: a.ID(), Cycle: 1, Plan: session.Plan{Target: "t", Energy: 5, Morale: 5}, At: now.Add(time.Minute)}); err != nil {
+	if err := a.Send(session.PlanCycle{ID: a.ID(), Cycle: 1, Plan: session.Plan{Target: "t"}, At: now.Add(time.Minute)}); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.Send(session.RecordNote{ID: a.ID(), Cycle: 1, Text: "note", At: now.Add(2 * time.Minute)}); err != nil {

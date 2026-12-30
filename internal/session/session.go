@@ -98,12 +98,6 @@ func (s *Session) HandleCommand(cmd evoke.Command) ([]evoke.Event, error) {
 		if strings.TrimSpace(c.Plan.Target) == "" {
 			return nil, errors.New("cycle target is required")
 		}
-		if err := checkRating("energy", c.Plan.Energy); err != nil {
-			return nil, err
-		}
-		if err := checkRating("morale", c.Plan.Morale); err != nil {
-			return nil, err
-		}
 		return []evoke.Event{CyclePlanned{
 			Cycle: c.Cycle,
 			Plan:  c.Plan,
@@ -142,12 +136,6 @@ func (s *Session) HandleCommand(cmd evoke.Command) ([]evoke.Event, error) {
 		}
 		if strings.TrimSpace(c.Plan.Target) == "" {
 			return nil, errors.New("cycle target is required")
-		}
-		if err := checkRating("energy", c.Plan.Energy); err != nil {
-			return nil, err
-		}
-		if err := checkRating("morale", c.Plan.Morale); err != nil {
-			return nil, err
 		}
 		return []evoke.Event{PlanEdited{
 			Cycle: c.Cycle,
@@ -243,11 +231,4 @@ func atOrNow(t time.Time) time.Time {
 		return time.Now()
 	}
 	return t
-}
-
-func checkRating(name string, v int) error {
-	if v < 0 || v > 10 {
-		return fmt.Errorf("%s must be between 0 and 10", name)
-	}
-	return nil
 }

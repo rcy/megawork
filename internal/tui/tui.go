@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strconv"
 	"strings"
 	"time"
 
@@ -304,37 +303,23 @@ func (m *Model) submit() tea.Cmd {
 		cmd = session.PrepareSession{
 			ID: id,
 			Prepare: session.Prepare{
-				Goal:       m.form.text(0),
-				Why:        m.form.text(1),
-				Done:       m.form.text(2),
-				Risks:      m.form.text(3),
-				Measurable: m.form.text(4),
-				Notes:      m.form.text(5),
+				Goal:  m.form.text(0),
+				Why:   m.form.text(1),
+				Done:  m.form.text(2),
+				Risks: m.form.text(3),
+				Notes: m.form.text(4),
 			},
 			WorkDuration:  m.app.WorkDuration,
 			BreakDuration: m.app.BreakDuration,
 			At:            at,
 		}
 	case session.PhasePlan, session.PhaseBreak:
-		energy, err := m.form.integer(3)
-		if err != nil {
-			m.form.errMsg = err.Error()
-			return nil
-		}
-		morale, err := m.form.integer(4)
-		if err != nil {
-			m.form.errMsg = err.Error()
-			return nil
-		}
 		cmd = session.PlanCycle{
 			ID:    id,
 			Cycle: len(m.state.Cycles) + 1,
 			Plan: session.Plan{
 				Target:     m.form.text(0),
 				GetStarted: m.form.text(1),
-				Hazards:    m.form.text(2),
-				Energy:     energy,
-				Morale:     morale,
 			},
 			At: at,
 		}
@@ -409,20 +394,13 @@ func (m *Model) newEditPlanForm() *form {
 	f := m.planForm()
 	f.fields[0].input.SetValue(p.Target)
 	f.fields[1].input.SetValue(p.GetStarted)
-	f.fields[2].input.SetValue(p.Hazards)
-	if p.Energy > 0 {
-		f.fields[3].input.SetValue(strconv.Itoa(p.Energy))
-	}
-	if p.Morale > 0 {
-		f.fields[4].input.SetValue(strconv.Itoa(p.Morale))
-	}
 	return f
 }
 
 func (m *Model) newEditPrepareForm() *form {
 	p := m.state.Prepare
 	f := m.prepareForm()
-	for i, v := range []string{p.Goal, p.Why, p.Done, p.Risks, p.Measurable, p.Notes} {
+	for i, v := range []string{p.Goal, p.Why, p.Done, p.Risks, p.Notes} {
 		if v != "" {
 			f.fields[i].input.SetValue(v)
 		}
@@ -432,25 +410,12 @@ func (m *Model) newEditPrepareForm() *form {
 
 func (m *Model) submitEditPlan() tea.Cmd {
 	at := time.Now()
-	energy, err := m.editPlanForm.integer(3)
-	if err != nil {
-		m.editPlanForm.errMsg = err.Error()
-		return nil
-	}
-	morale, err := m.editPlanForm.integer(4)
-	if err != nil {
-		m.editPlanForm.errMsg = err.Error()
-		return nil
-	}
 	cmd := session.EditPlan{
 		ID:    m.app.ID(),
 		Cycle: m.cycle,
 		Plan: session.Plan{
 			Target:     m.editPlanForm.text(0),
 			GetStarted: m.editPlanForm.text(1),
-			Hazards:    m.editPlanForm.text(2),
-			Energy:     energy,
-			Morale:     morale,
 		},
 		At: at,
 	}
@@ -468,12 +433,11 @@ func (m *Model) submitEditPrepare() tea.Cmd {
 	cmd := session.EditPrepare{
 		ID: m.app.ID(),
 		Prepare: session.Prepare{
-			Goal:       m.editForm.text(0),
-			Why:        m.editForm.text(1),
-			Done:       m.editForm.text(2),
-			Risks:      m.editForm.text(3),
-			Measurable: m.editForm.text(4),
-			Notes:      m.editForm.text(5),
+			Goal:  m.editForm.text(0),
+			Why:   m.editForm.text(1),
+			Done:  m.editForm.text(2),
+			Risks: m.editForm.text(3),
+			Notes: m.editForm.text(4),
 		},
 		At: at,
 	}
@@ -542,7 +506,6 @@ func (m *Model) prepareForm() *form {
 		{fieldText, "Why is this important and valuable?"},
 		{fieldText, "How will I know this is complete?"},
 		{fieldText, "Any risks / hazards? Potential distractions, procrastination, etc."},
-		{fieldText, "Is this concrete / measurable or subjective / ambiguous?"},
 		{fieldText, "Anything else noteworthy?"},
 	})
 }
@@ -551,9 +514,6 @@ func (m *Model) planForm() *form {
 	return newForm([]fieldSpec{
 		{fieldText, "What am I trying to accomplish this cycle?"},
 		{fieldText, "How will I get started?"},
-		{fieldText, "Any hazards present?"},
-		{fieldInt, "Energy"},
-		{fieldInt, "Morale"},
 	})
 }
 
@@ -613,7 +573,6 @@ func (m *Model) headerView() string {
 		{"done when", m.state.Prepare.Done},
 		{"why", m.state.Prepare.Why},
 		{"risks", m.state.Prepare.Risks},
-		{"measurable", m.state.Prepare.Measurable},
 	} {
 		if strings.TrimSpace(kv.v) == "" {
 			continue
@@ -666,7 +625,7 @@ func (m *Model) inputView() string {
 		b.WriteString(faintStyle.Render("What do you want to accomplish in this work session?") + "\n\n")
 		b.WriteString(m.form.View())
 	case session.PhasePlan:
-		b.WriteString(sectionStyle.Render(fmt.Sprintf("PLAN — CYCLE %d", st.Cycle)) + "\n\n")
+		b.WriteString(sectionStyle.Render(fmt.Sprintf("CYCLE %d - PLAN", st.Cycle)) + "\n\n")
 		b.WriteString(m.form.View())
 	case session.PhaseWork:
 		if m.confirm != "" {
@@ -683,7 +642,7 @@ func (m *Model) inputView() string {
 		b.WriteString(m.form.View())
 	case session.PhaseBreak:
 		if m.form != nil {
-			b.WriteString(sectionStyle.Render(fmt.Sprintf("PLAN — CYCLE %d", st.Cycle)) + "\n\n")
+			b.WriteString(sectionStyle.Render(fmt.Sprintf("CYCLE %d - PLAN", st.Cycle)) + "\n\n")
 			b.WriteString(m.form.View())
 		} else if m.confirm != "" {
 			b.WriteString(m.confirmBox())
@@ -773,20 +732,11 @@ func (m *Model) cycleFeed() string {
 		switch {
 		case st.Phase == session.PhaseWork && st.Cycle == n:
 			b.WriteString(fieldLine("start", cyc.Plan.GetStarted))
-			b.WriteString(fieldLine("hazards", cyc.Plan.Hazards))
-			b.WriteString(fieldLine("energy", strconv.Itoa(cyc.Plan.Energy)))
-			b.WriteString(fieldLine("morale", strconv.Itoa(cyc.Plan.Morale)))
 		case st.Phase == session.PhaseReview && st.Cycle == n:
 			b.WriteString(fieldLine("target", cyc.Plan.Target))
 			b.WriteString(fieldLine("start", cyc.Plan.GetStarted))
-			b.WriteString(fieldLine("hazards", cyc.Plan.Hazards))
-			b.WriteString(fieldLine("energy", strconv.Itoa(cyc.Plan.Energy)))
-			b.WriteString(fieldLine("morale", strconv.Itoa(cyc.Plan.Morale)))
 		case st.Phase == session.PhaseBreak && st.Cycle == n:
 			b.WriteString(fieldLineMuted("start", cyc.Plan.GetStarted))
-			b.WriteString(fieldLineMuted("hazards", cyc.Plan.Hazards))
-			b.WriteString(fieldLineMuted("energy", strconv.Itoa(cyc.Plan.Energy)))
-			b.WriteString(fieldLineMuted("morale", strconv.Itoa(cyc.Plan.Morale)))
 		}
 	}
 	if st.Phase == session.PhaseBreak && !breakShown {

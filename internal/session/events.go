@@ -13,21 +13,17 @@ const (
 
 // Prepare holds the answers to the session-level PREPARE sheet.
 type Prepare struct {
-	Goal       string // What am I trying to accomplish?
-	Why        string // Why is this important and valuable?
-	Done       string // How will I know this is complete?
-	Risks      string // Any risks / hazards? Potential distractions, procrastination, etc.
-	Measurable string // Is this concrete / measurable or subjective / ambiguous?
-	Notes      string // Anything else noteworthy?
+	Goal  string // What am I trying to accomplish?
+	Why   string // Why is this important and valuable?
+	Done  string // How will I know this is complete?
+	Risks string // Any risks / hazards? Potential distractions, procrastination, etc.
+	Notes string // Anything else noteworthy?
 }
 
 // Plan holds the answers to a cycle's PLAN sheet.
 type Plan struct {
 	Target     string // What am I trying to accomplish this cycle?
 	GetStarted string // How will I get started?
-	Hazards    string // Any hazards present?
-	Energy     int    // 0-10
-	Morale     int    // 0-10
 }
 
 // Review holds the answers to a cycle's REVIEW sheet.
