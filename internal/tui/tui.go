@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -331,7 +332,17 @@ func (m *Model) submit() tea.Cmd {
 
 	switch m.phase {
 	case session.PhasePrepare:
-		cycles, err := m.form.integer(1)
+		workDur, err := parseDurationField(m.form.text(1))
+		if err != nil {
+			m.form.errMsg = "work time: " + err.Error()
+			return nil
+		}
+		breakDur, err := parseDurationField(m.form.text(2))
+		if err != nil {
+			m.form.errMsg = "break time: " + err.Error()
+			return nil
+		}
+		cycles, err := m.form.integer(3)
 		if err != nil {
 			m.form.errMsg = err.Error()
 			return nil
@@ -345,10 +356,9 @@ func (m *Model) submit() tea.Cmd {
 			Prepare: session.Prepare{
 				Goal:   m.form.text(0),
 				Cycles: cycles,
-				Notes:  m.form.text(2),
 			},
-			WorkDuration:  m.app.WorkDuration,
-			BreakDuration: m.app.BreakDuration,
+			WorkDuration:  workDur,
+			BreakDuration: breakDur,
 			At:            at,
 		}
 	case session.PhasePlan:
@@ -483,8 +493,9 @@ func (m *Model) newEditPrepareForm() *form {
 	p := m.state.Prepare
 	f := m.prepareForm()
 	f.fields[0].input.SetValue(p.Goal)
-	f.fields[1].input.SetValue(fmt.Sprintf("%d", p.Cycles))
-	f.fields[2].input.SetValue(p.Notes)
+	f.fields[1].input.SetValue(formatDuration(m.state.WorkDuration))
+	f.fields[2].input.SetValue(formatDuration(m.state.BreakDuration))
+	f.fields[3].input.SetValue(fmt.Sprintf("%d", p.Cycles))
 	return f
 }
 
@@ -511,7 +522,17 @@ func (m *Model) submitEditPlan() tea.Cmd {
 
 func (m *Model) submitEditPrepare() tea.Cmd {
 	at := time.Now()
-	cycles, err := m.editForm.integer(1)
+	workDur, err := parseDurationField(m.editForm.text(1))
+	if err != nil {
+		m.editForm.errMsg = "work time: " + err.Error()
+		return nil
+	}
+	breakDur, err := parseDurationField(m.editForm.text(2))
+	if err != nil {
+		m.editForm.errMsg = "break time: " + err.Error()
+		return nil
+	}
+	cycles, err := m.editForm.integer(3)
 	if err != nil {
 		m.editForm.errMsg = err.Error()
 		return nil
@@ -525,9 +546,11 @@ func (m *Model) submitEditPrepare() tea.Cmd {
 		Prepare: session.Prepare{
 			Goal:   m.editForm.text(0),
 			Cycles: cycles,
-			Notes:  m.editForm.text(2),
+			Notes:  m.state.Prepare.Notes,
 		},
-		At: at,
+		WorkDuration:  workDur,
+		BreakDuration: breakDur,
+		At:            at,
 	}
 	if err := m.app.Send(cmd); err != nil {
 		m.editForm.errMsg = err.Error()
@@ -611,11 +634,44 @@ func (m *Model) formFor(phase session.Phase) *form {
 func (m *Model) prepareForm() *form {
 	f := newForm([]fieldSpec{
 		{fieldText, "What is my goal?"},
+		{fieldText, "Work time? (e.g. 30m)"},
+		{fieldText, "Break time? (e.g. 10m)"},
 		{fieldInt, "Number of cycles?"},
-		{fieldText, "Notes?"},
 	})
-	f.fields[1].input.SetValue(fmt.Sprintf("%d", m.app.DefaultCycles()))
+	f.fields[1].input.SetValue(formatDuration(m.app.WorkDuration))
+	f.fields[2].input.SetValue(formatDuration(m.app.BreakDuration))
+	f.fields[3].input.SetValue(fmt.Sprintf("%d", m.app.DefaultCycles()))
 	return f
+}
+
+// formatDuration renders a duration compactly (e.g. "30m", "10s").
+func formatDuration(d time.Duration) string {
+	if d > 0 && d%time.Minute == 0 {
+		return fmt.Sprintf("%dm", int(d/time.Minute))
+	}
+	return d.String()
+}
+
+// parseDurationField accepts Go durations ("30m", "90s") or a bare number of
+// minutes ("30").
+func parseDurationField(s string) (time.Duration, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return 0, fmt.Errorf("is required")
+	}
+	if d, err := time.ParseDuration(s); err == nil {
+		if d <= 0 {
+			return 0, fmt.Errorf("must be positive")
+		}
+		return d, nil
+	}
+	if n, err := strconv.Atoi(s); err == nil {
+		if n <= 0 {
+			return 0, fmt.Errorf("must be positive")
+		}
+		return time.Duration(n) * time.Minute, nil
+	}
+	return 0, fmt.Errorf("invalid value %q (use e.g. 30m)", s)
 }
 
 func (m *Model) planForm() *form {

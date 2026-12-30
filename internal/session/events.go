@@ -79,8 +79,10 @@ type NotesEdited struct {
 }
 
 type PrepareEdited struct {
-	Prepare Prepare
-	At      time.Time
+	Prepare       Prepare
+	WorkDuration  time.Duration
+	BreakDuration time.Duration
+	At            time.Time
 }
 
 type PlanEdited struct {
@@ -151,9 +153,11 @@ type EditNotes struct {
 func (c EditNotes) AggregateID() uuid.UUID { return c.ID }
 
 type EditPrepare struct {
-	ID      uuid.UUID
-	Prepare Prepare
-	At      time.Time
+	ID            uuid.UUID
+	Prepare       Prepare
+	WorkDuration  time.Duration
+	BreakDuration time.Duration
+	At            time.Time
 }
 
 func (c EditPrepare) AggregateID() uuid.UUID { return c.ID }

@@ -80,9 +80,25 @@ func (s *Session) HandleCommand(cmd evoke.Command) ([]evoke.Event, error) {
 		if c.Prepare.Cycles < 1 {
 			return nil, errors.New("number of cycles must be at least 1")
 		}
+		wd := c.WorkDuration
+		if wd <= 0 {
+			wd = st.WorkDuration
+		}
+		if wd <= 0 {
+			wd = DefaultWorkDuration
+		}
+		bd := c.BreakDuration
+		if bd <= 0 {
+			bd = st.BreakDuration
+		}
+		if bd <= 0 {
+			bd = DefaultBreakDuration
+		}
 		return []evoke.Event{PrepareEdited{
-			Prepare: c.Prepare,
-			At:      atOrNow(c.At),
+			Prepare:       c.Prepare,
+			WorkDuration:  wd,
+			BreakDuration: bd,
+			At:            atOrNow(c.At),
 		}}, nil
 
 	case PlanCycle:

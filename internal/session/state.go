@@ -77,6 +77,12 @@ func (s *State) Apply(evt evoke.Event) error {
 		s.BreakDuration = e.BreakDuration
 	case PrepareEdited:
 		s.Prepare = e.Prepare
+		if e.WorkDuration > 0 {
+			s.WorkDuration = e.WorkDuration
+		}
+		if e.BreakDuration > 0 {
+			s.BreakDuration = e.BreakDuration
+		}
 	case PhaseEnded:
 		i := e.Cycle - 1
 		if i < 0 || i >= len(s.Cycles) {

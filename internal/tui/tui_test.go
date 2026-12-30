@@ -63,7 +63,7 @@ func TestPlanFormRequiresTarget(t *testing.T) {
 	m := New(a)
 	m.bell = func(string) {}
 	m.form.fields[0].input.SetValue("goal")
-	m.form.fields[1].input.SetValue("1")
+	m.form.fields[3].input.SetValue("1")
 	m.submit()
 
 	m.submit()
@@ -95,7 +95,7 @@ func TestFullCycleFlow(t *testing.T) {
 	// Prepare
 	view()
 	m.form.fields[0].input.SetValue("ship megawork")
-	m.form.fields[1].input.SetValue("1")
+	m.form.fields[3].input.SetValue("1")
 	m.submit()
 	if m.form.errMsg != "" || m.phase != session.PhasePlan || m.cycle != 1 {
 		t.Fatalf("after prepare: err=%q phase=%v cycle=%d", m.form.errMsg, m.phase, m.cycle)
@@ -186,7 +186,7 @@ func TestPlanFormPreservedWhenBreakEnds(t *testing.T) {
 	m := New(a)
 	m.bell = func(string) {}
 	m.form.fields[0].input.SetValue("goal")
-	m.form.fields[1].input.SetValue("1")
+	m.form.fields[3].input.SetValue("1")
 	m.submit()
 	m.form.fields[0].input.SetValue("target")
 	m.submit()
@@ -225,7 +225,7 @@ func TestResumeMidWork(t *testing.T) {
 	m := New(a)
 	m.bell = func(string) {}
 	m.form.fields[0].input.SetValue("goal")
-	m.form.fields[1].input.SetValue("1")
+	m.form.fields[3].input.SetValue("1")
 	m.submit()
 	m.form.fields[0].input.SetValue("target")
 	m.submit()
@@ -293,7 +293,7 @@ func TestStatusAndTitleOSC7501(t *testing.T) {
 
 	// Prepare -> plan: still blocked but message changes.
 	m.form.fields[0].input.SetValue("goal")
-	m.form.fields[1].input.SetValue("1")
+	m.form.fields[3].input.SetValue("1")
 	m.submit()
 	want += oscStatus("blocked", "plan cycle 1") + oscTitle("plan")
 	if got := out.String(); got != want {
@@ -371,7 +371,7 @@ func TestScratchNotesDuringWorkAndLater(t *testing.T) {
 	m.bell = func(string) {}
 	m.statusOut = io.Discard
 	m.form.fields[0].input.SetValue("goal")
-	m.form.fields[1].input.SetValue("1")
+	m.form.fields[3].input.SetValue("1")
 	m.submit()
 	m.form.fields[0].input.SetValue("target")
 	m.submit()
@@ -548,13 +548,12 @@ func TestEditPrepareDuringWork(t *testing.T) {
 		t.Fatal("expected empty goal to be rejected")
 	}
 	m.editForm.fields[0].input.SetValue("new goal")
-	m.editForm.fields[1].input.SetValue("3")
-	m.editForm.fields[2].input.SetValue("new notes")
+	m.editForm.fields[3].input.SetValue("3")
 	m.submitEditPrepare()
 	if m.editForm != nil {
 		t.Fatal("expected session edit form to close after save")
 	}
-	if m.state.Prepare.Goal != "new goal" || m.state.Prepare.Cycles != 3 || m.state.Prepare.Notes != "new notes" {
+	if m.state.Prepare.Goal != "new goal" || m.state.Prepare.Cycles != 3 {
 		t.Fatalf("prepare = %+v", m.state.Prepare)
 	}
 	if m.phase != session.PhaseWork {
@@ -595,7 +594,7 @@ func TestEndPhaseKey(t *testing.T) {
 	m.bell = func(string) {}
 	m.statusOut = io.Discard
 	m.form.fields[0].input.SetValue("goal")
-	m.form.fields[1].input.SetValue("1")
+	m.form.fields[3].input.SetValue("1")
 	m.submit()
 	m.form.fields[0].input.SetValue("target")
 	m.submit()
@@ -728,7 +727,7 @@ func TestBreakCycleOrdering(t *testing.T) {
 	m.bell = func(string) {}
 	m.statusOut = io.Discard
 	m.form.fields[0].input.SetValue("goal")
-	m.form.fields[1].input.SetValue("1")
+	m.form.fields[3].input.SetValue("1")
 	m.submit()
 	m.form.fields[0].input.SetValue("cycle 1")
 	m.submit()
@@ -780,7 +779,7 @@ func TestReviewDeclineAnotherCycleEndsSession(t *testing.T) {
 	m.bell = func(string) {}
 	m.statusOut = io.Discard
 	m.form.fields[0].input.SetValue("goal")
-	m.form.fields[1].input.SetValue("1")
+	m.form.fields[3].input.SetValue("1")
 	m.submit()
 	m.form.fields[0].input.SetValue("target")
 	m.submit()
@@ -815,8 +814,8 @@ func TestSessionCycleQuota(t *testing.T) {
 	m.bell = func(string) {}
 	m.statusOut = io.Discard
 	m.form.fields[0].input.SetValue("goal")
-	m.form.fields[1].input.SetValue("1")
-	m.form.fields[1].input.SetValue("2")
+	m.form.fields[3].input.SetValue("1")
+	m.form.fields[3].input.SetValue("2")
 	m.submit()
 	if m.form.errMsg != "" {
 		t.Fatalf("prepare error: %s", m.form.errMsg)
