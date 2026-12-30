@@ -36,8 +36,6 @@ type Review struct {
 	Noteworthy      string // Anything noteworthy?
 	Distractions    string // Any distractions?
 	Improve         string // Things to improve for next cycle?
-	Energy          int    // 0-10
-	Morale          int    // 0-10
 }
 
 // Note is a free-form note captured while a cycle is running.

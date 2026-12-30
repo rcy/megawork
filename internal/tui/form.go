@@ -59,10 +59,10 @@ func newForm(specs []fieldSpec) *form {
 func (f *form) Update(msg tea.Msg) (bool, tea.Cmd) {
 	if key, ok := msg.(tea.KeyMsg); ok {
 		switch key.String() {
-		case "tab", "down":
+		case "tab":
 			f.move(1)
 			return false, nil
-		case "shift+tab", "up":
+		case "shift+tab":
 			f.move(-1)
 			return false, nil
 		case "enter":

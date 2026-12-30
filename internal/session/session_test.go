@@ -74,7 +74,7 @@ func TestFlowThroughPhases(t *testing.T) {
 	}
 
 	reviewAt := planAt.Add(31 * time.Minute)
-	apply(t, s, RecordReview{ID: testID, Cycle: 1, Review: Review{CompletedTarget: true, Energy: 6, Morale: 6}, At: reviewAt})
+	apply(t, s, RecordReview{ID: testID, Cycle: 1, Review: Review{CompletedTarget: true}, At: reviewAt})
 	st = s.State()
 
 	status = st.StatusAt(reviewAt.Add(5 * time.Minute))
@@ -153,7 +153,7 @@ func TestCommandValidation(t *testing.T) {
 
 	t.Run("review requires planned cycle", func(t *testing.T) {
 		s := prepared(t, t0)
-		_, err := s.HandleCommand(RecordReview{ID: testID, Cycle: 1, Review: Review{Energy: 5, Morale: 5}, At: t0})
+		_, err := s.HandleCommand(RecordReview{ID: testID, Cycle: 1, Review: Review{}, At: t0})
 		if err == nil {
 			t.Fatal("expected error for reviewing unplanned cycle")
 		}
@@ -162,8 +162,8 @@ func TestCommandValidation(t *testing.T) {
 	t.Run("cycle cannot be reviewed twice", func(t *testing.T) {
 		s := prepared(t, t0)
 		apply(t, s, PlanCycle{ID: testID, Cycle: 1, Plan: Plan{Target: "x", Energy: 5, Morale: 5}, At: t0})
-		apply(t, s, RecordReview{ID: testID, Cycle: 1, Review: Review{Energy: 5, Morale: 5}, At: t0.Add(time.Hour)})
-		if _, err := s.HandleCommand(RecordReview{ID: testID, Cycle: 1, Review: Review{Energy: 5, Morale: 5}, At: t0.Add(time.Hour)}); err == nil {
+		apply(t, s, RecordReview{ID: testID, Cycle: 1, Review: Review{}, At: t0.Add(time.Hour)})
+		if _, err := s.HandleCommand(RecordReview{ID: testID, Cycle: 1, Review: Review{}, At: t0.Add(time.Hour)}); err == nil {
 			t.Fatal("expected error for double review")
 		}
 	})
@@ -172,7 +172,7 @@ func TestCommandValidation(t *testing.T) {
 		s := prepared(t, t0)
 		apply(t, s, PlanCycle{ID: testID, Cycle: 1, Plan: Plan{Target: "x", Energy: 5, Morale: 5}, At: t0})
 		reviewAt := t0.Add(31 * time.Minute)
-		apply(t, s, RecordReview{ID: testID, Cycle: 1, Review: Review{Energy: 5, Morale: 5}, At: reviewAt})
+		apply(t, s, RecordReview{ID: testID, Cycle: 1, Review: Review{}, At: reviewAt})
 		apply(t, s, PlanCycle{ID: testID, Cycle: 2, Plan: Plan{Target: "y", Energy: 5, Morale: 5}, At: reviewAt.Add(5 * time.Minute)})
 		if got := s.State().StatusAt(reviewAt.Add(5 * time.Minute)); got.Phase != PhaseBreak {
 			t.Fatalf("phase during break = %v, want break", got.Phase)
@@ -186,7 +186,7 @@ func TestCommandValidation(t *testing.T) {
 		s := prepared(t, t0)
 		apply(t, s, PlanCycle{ID: testID, Cycle: 1, Plan: Plan{Target: "x", Energy: 5, Morale: 5}, At: t0})
 		reviewAt := t0.Add(31 * time.Minute)
-		apply(t, s, RecordReview{ID: testID, Cycle: 1, Review: Review{Energy: 5, Morale: 5}, At: reviewAt})
+		apply(t, s, RecordReview{ID: testID, Cycle: 1, Review: Review{}, At: reviewAt})
 		planAt := reviewAt.Add(DefaultBreakDuration + time.Minute)
 		apply(t, s, PlanCycle{ID: testID, Cycle: 2, Plan: Plan{Target: "y", Energy: 5, Morale: 5}, At: planAt})
 		got := s.State().StatusAt(planAt.Add(time.Minute))
@@ -227,7 +227,7 @@ func TestReplay(t *testing.T) {
 	recs := []evoke.RecordedEvent{
 		{Event: SessionPrepared{Prepare: Prepare{Goal: "g"}, WorkDuration: DefaultWorkDuration, BreakDuration: DefaultBreakDuration, At: t0}},
 		{Event: CyclePlanned{Cycle: 1, Plan: Plan{Target: "t1", Energy: 3, Morale: 4}, At: t0}},
-		{Event: ReviewRecorded{Cycle: 1, Review: Review{CompletedTarget: true, Energy: 5, Morale: 6}, At: t0.Add(time.Hour)}},
+		{Event: ReviewRecorded{Cycle: 1, Review: Review{CompletedTarget: true}, At: t0.Add(time.Hour)}},
 	}
 	st, err := Replay(recs)
 	if err != nil {
@@ -324,7 +324,7 @@ func TestEndPhaseEarly(t *testing.T) {
 
 	// Review, then plan next cycle during break and end that break early.
 	reviewAt := endWork.Add(time.Minute)
-	apply(t, s, RecordReview{ID: testID, Cycle: 1, Review: Review{Energy: 5, Morale: 5}, At: reviewAt})
+	apply(t, s, RecordReview{ID: testID, Cycle: 1, Review: Review{}, At: reviewAt})
 	plan2At := reviewAt.Add(time.Minute)
 	apply(t, s, PlanCycle{ID: testID, Cycle: 2, Plan: Plan{Target: "y", Energy: 5, Morale: 5}, At: plan2At})
 	endBreak := reviewAt.Add(2 * time.Minute)
@@ -344,7 +344,7 @@ func TestEndPhaseEarly(t *testing.T) {
 		t.Fatalf("after early cycle 2 work end = %+v, want review cycle 2", status)
 	}
 	review2At := endBreak.Add(2 * time.Minute)
-	apply(t, s, RecordReview{ID: testID, Cycle: 2, Review: Review{Energy: 5, Morale: 5}, At: review2At})
+	apply(t, s, RecordReview{ID: testID, Cycle: 2, Review: Review{}, At: review2At})
 	apply(t, s, EndPhase{ID: testID, Cycle: 2, At: review2At.Add(time.Minute)})
 	if got := s.State().StatusAt(review2At.Add(time.Minute)); got.Phase != PhasePlan || got.Cycle != 3 {
 		t.Fatalf("after early break end without plan = %+v, want plan cycle 3", got)

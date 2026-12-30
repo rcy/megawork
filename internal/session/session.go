@@ -124,12 +124,6 @@ func (s *Session) HandleCommand(cmd evoke.Command) ([]evoke.Event, error) {
 		if cyc.Review != nil {
 			return nil, fmt.Errorf("cycle %d has already been reviewed", c.Cycle)
 		}
-		if err := checkRating("energy", c.Review.Energy); err != nil {
-			return nil, err
-		}
-		if err := checkRating("morale", c.Review.Morale); err != nil {
-			return nil, err
-		}
 		return []evoke.Event{ReviewRecorded{
 			Cycle:  c.Cycle,
 			Review: c.Review,

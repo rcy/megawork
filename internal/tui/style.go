@@ -12,6 +12,6 @@ var (
 	faintStyle        = lipgloss.NewStyle().Foreground(lipgloss.Color("241"))
 	helpStyle         = lipgloss.NewStyle().Foreground(lipgloss.Color("241")).Italic(true)
 	errStyle          = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("196"))
-	clockStyle        = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("212")).MarginLeft(2)
-	progressStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("39")).MarginLeft(2)
+	workPhaseStyle    = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("214"))
+	breakPhaseStyle   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("42"))
 )

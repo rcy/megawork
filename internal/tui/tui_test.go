@@ -2,6 +2,7 @@ package tui
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -124,8 +125,6 @@ func TestFullCycleFlow(t *testing.T) {
 	reviewForm := m.form
 	reviewForm.fields[0].checked = true
 	reviewForm.fields[1].input.SetValue("noteworthy")
-	reviewForm.fields[4].input.SetValue("6")
-	reviewForm.fields[5].input.SetValue("6")
 	m.submit()
 	if reviewForm.errMsg != "" || m.phase != session.PhaseBreak || m.cycle != 1 {
 		t.Fatalf("after review 1: err=%q phase=%v cycle=%d", reviewForm.errMsg, m.phase, m.cycle)
@@ -200,8 +199,6 @@ func TestPlanFormPreservedWhenBreakEnds(t *testing.T) {
 		t.Fatalf("phase = %v, want review", m.phase)
 	}
 	m.form.fields[0].checked = true
-	m.form.fields[4].input.SetValue("5")
-	m.form.fields[5].input.SetValue("5")
 	m.submit()
 	if m.phase != session.PhaseBreak || m.form == nil {
 		t.Fatalf("phase=%v form=%v, want break plan form", m.phase, m.form)
@@ -328,8 +325,6 @@ func TestStatusAndTitleOSC7501(t *testing.T) {
 
 	// Review -> break with next plan form is still blocked.
 	m.form.fields[0].checked = true
-	m.form.fields[4].input.SetValue("5")
-	m.form.fields[5].input.SetValue("5")
 	m.submit()
 	want += oscStatus("blocked", "plan next cycle") + oscTitle("break")
 	if got := out.String(); got != want {
@@ -409,7 +404,7 @@ func TestNotesDuringWorkAndLater(t *testing.T) {
 		t.Fatalf("notes = %+v", got)
 	}
 	// Notes are visible while working.
-	if v := m.View(); !strings.Contains(v, "NOTES — CYCLE 1") || !strings.Contains(v, "first note") {
+	if v := m.View(); !strings.Contains(v, "CYCLE 1 - WORK") || !strings.Contains(v, "NOTE") || !strings.Contains(v, "first note") {
 		t.Fatalf("work view missing note:\n%s", v)
 	}
 
@@ -432,14 +427,12 @@ func TestNotesDuringWorkAndLater(t *testing.T) {
 	// Saving review starts the break with the next cycle's plan form, which
 	// should show the notes from the cycle that just ended.
 	m.form.fields[0].checked = true
-	m.form.fields[4].input.SetValue("5")
-	m.form.fields[5].input.SetValue("5")
 	m.submit()
 	if m.phase != session.PhaseBreak || m.form == nil {
 		t.Fatalf("phase=%v form=%v, want break with plan form", m.phase, m.form)
 	}
-	if v := m.View(); !strings.Contains(v, "PLAN — CYCLE 2") || !strings.Contains(v, "first note") {
-		t.Fatalf("next planning view missing note:\n%s", v)
+	if v := m.View(); !strings.Contains(v, "PLAN — CYCLE 2") || !strings.Contains(v, "CYCLE 1 - BREAK -") || !strings.Contains(v, "first note") {
+		t.Fatalf("next planning view missing note or break phase:\n%s", v)
 	}
 
 	// Save the next plan so the break timer is alone on screen, then end.
@@ -457,7 +450,7 @@ func TestNotesDuringWorkAndLater(t *testing.T) {
 	if m.phase != session.PhaseDebrief {
 		t.Fatalf("phase = %v, want debrief", m.phase)
 	}
-	if v := m.View(); !strings.Contains(v, "NOTES") || !strings.Contains(v, "first note") {
+	if v := m.View(); !strings.Contains(v, "NOTE") || !strings.Contains(v, "first note") {
 		t.Fatalf("debrief view missing note:\n%s", v)
 	}
 
@@ -594,5 +587,130 @@ func TestEndPhaseKey(t *testing.T) {
 	}
 	if len(m.state.Cycles) != 1 || m.state.Cycles[0].WorkEndedAt.IsZero() {
 		t.Fatalf("state did not record early work end: %+v", m.state.Cycles)
+	}
+}
+
+func TestChatFeedScrollsUnderStickyHeader(t *testing.T) {
+	a, err := app.Open(t.TempDir(), session.DefaultWorkDuration, session.DefaultBreakDuration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+
+	now := time.Now()
+	m := New(a)
+	m.bell = func(string) {}
+	m.statusOut = io.Discard
+	m.state.Prepare.Goal = "ship the chat ui"
+	var cycles []session.Cycle
+	for i := 0; i < 10; i++ {
+		cyc := session.Cycle{
+			Plan:  session.Plan{Target: fmt.Sprintf("target %d", i+1), Energy: 5, Morale: 5},
+			Notes: []session.Note{{Text: fmt.Sprintf("note %d", i+1), At: now}},
+		}
+		if i < 9 {
+			cyc.Review = &session.Review{CompletedTarget: true}
+		}
+		cycles = append(cycles, cyc)
+	}
+	m.state.Cycles = cycles
+	m.now = now
+	m.phase = session.PhaseWork
+	m.cycle = 10
+	m.status = session.Status{
+		Phase:         session.PhaseWork,
+		Cycle:         10,
+		PhaseEndsAt:   now.Add(10 * time.Minute),
+		WorkDuration:  30 * time.Minute,
+		BreakDuration: 10 * time.Minute,
+	}
+	m.width, m.height = 80, 14
+
+	checkSticky := func(v string) {
+		t.Helper()
+		for _, want := range []string{"SESSION", "ship the chat ui", "C-p/C-n"} {
+			if !strings.Contains(v, want) {
+				t.Fatalf("sticky header missing %q:\n%s", want, v)
+			}
+		}
+		lines := strings.Split(strings.TrimRight(v, "\n"), "\n")
+		if len(lines) > m.height {
+			t.Fatalf("view has %d lines, want <= %d:\n%s", len(lines), m.height, v)
+		}
+		// Key help is pinned to the last line of the screen.
+		if !strings.Contains(lines[len(lines)-1], "ctrl+c: quit") {
+			t.Fatalf("footer keys not pinned to bottom:\n%s", v)
+		}
+	}
+
+	before := m.View()
+	checkSticky(before)
+	// Newest/current cycle is at the top, older cycles follow below.
+	if !strings.Contains(before, "CYCLE 10 - WORK - 10m [") || !strings.Contains(before, "note 10") {
+		t.Fatalf("current cycle should be at the top of the feed with phase/bar:\n%s", before)
+	}
+	if !strings.Contains(before, "CYCLE 9 - DONE") {
+		t.Fatalf("completed cycles should read DONE:\n%s", before)
+	}
+	if strings.Index(before, "CYCLE 10 -") > strings.Index(before, "CYCLE 9 -") {
+		t.Fatalf("cycles should be in reverse order:\n%s", before)
+	}
+	if !strings.Contains(before, strings.Repeat("─", m.contentWidth())) {
+		t.Fatalf("missing divider between cycles:\n%s", before)
+	}
+
+	// Down arrow scrolls down one line; C-n does too.
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	oneDown := m.View()
+	if oneDown == before {
+		t.Fatal("down arrow did not scroll the feed")
+	}
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlN})
+	after := m.View()
+	checkSticky(after)
+	if after == oneDown {
+		t.Fatal("ctrl+n did not scroll the feed")
+	}
+	for i := 0; i < 120; i++ {
+		_, _ = m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	}
+	after = m.View()
+	checkSticky(after)
+	if !strings.Contains(after, "CYCLE 1 - DONE") {
+		t.Fatalf("scrolled view should reach phase 1:\n%s", after)
+	}
+
+	// Up arrow and C-p scroll back toward the top.
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyUp})
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlP})
+	for i := 0; i < 120; i++ {
+		_, _ = m.Update(tea.KeyMsg{Type: tea.KeyUp})
+	}
+	checkSticky(m.View())
+	if !strings.Contains(m.View(), "CYCLE 10 - WORK") {
+		t.Fatalf("up arrow should return to the top:\n%s", m.View())
+	}
+
+	// Input (note form) is anchored at the bottom above the key hints even while scrolling.
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}})
+	withInput := m.View()
+	checkSticky(withInput)
+	lines := strings.Split(strings.TrimRight(withInput, "\n"), "\n")
+	if !strings.Contains(lines[len(lines)-1], "ctrl+c: quit") {
+		t.Fatalf("footer missing with note input:\n%s", withInput)
+	}
+	foundNote := false
+	for _, line := range lines[max(0, len(lines)-8):] {
+		if strings.Contains(line, "ADD NOTE") {
+			foundNote = true
+		}
+	}
+	if !foundNote {
+		t.Fatalf("note input should be pinned near the bottom:\n%s", withInput)
+	}
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	if !strings.Contains(m.View(), "ADD NOTE") {
+		t.Fatalf("input should stay pinned while scrolling:\n%s", m.View())
 	}
 }
