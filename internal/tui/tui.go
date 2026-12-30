@@ -877,10 +877,15 @@ func (m *Model) cycleFeed() string {
 		n := i + 1
 		// The break precedes the upcoming cycle, so it appears just before it.
 		if st.Phase == session.PhaseBreak && st.Cycle == n {
-			blocks = append(blocks, breakPhaseStyle.Render("BREAK: "+m.phaseTimeLeft()))
+			blocks = append(blocks, m.breakBlock())
 			breakShown = true
 		}
 		var block strings.Builder
+		if st.Phase == session.PhaseWork && st.Cycle == n {
+			if bar := m.activePhaseBar(); bar != "" {
+				block.WriteString(bar + "\n")
+			}
+		}
 		block.WriteString(m.cycleHeadline(i, cyc) + "\n")
 		active := (st.Phase == session.PhaseWork || st.Phase == session.PhaseReview) && st.Cycle == n ||
 			(st.Phase == session.PhaseBreak && st.Cycle == n+1 && cyc.Review == nil)
@@ -898,7 +903,7 @@ func (m *Model) cycleFeed() string {
 		blocks = append(blocks, strings.TrimRight(block.String(), "\n"))
 	}
 	if st.Phase == session.PhaseBreak && !breakShown {
-		blocks = append(blocks, breakPhaseStyle.Render("BREAK: "+m.phaseTimeLeft()))
+		blocks = append(blocks, m.breakBlock())
 	}
 	// Remaining cycles from the session quota are shown as upcoming placeholders.
 	hasPlanPrompt := m.form != nil && (st.Phase == session.PhasePlan ||
@@ -932,7 +937,7 @@ func (m *Model) cycleHeadline(i int, cyc session.Cycle) string {
 	st := m.status
 	switch {
 	case st.Phase == session.PhaseWork && st.Cycle == n:
-		return workPhaseStyle.Render(fmt.Sprintf("CYCLE %d: [work:%s] %s", n, m.phaseTimeLeft(), cyc.Plan.Target))
+		return workPhaseStyle.Render(fmt.Sprintf("CYCLE %d: [work] %s", n, cyc.Plan.Target))
 	case st.Phase == session.PhaseBreak && st.Cycle == n+1 && cyc.Review == nil:
 		return workPhaseStyle.Render(fmt.Sprintf("CYCLE %d: [review] %s", n, cyc.Plan.Target))
 	case st.Phase == session.PhaseReview && st.Cycle == n && cyc.Review == nil:
@@ -954,6 +959,47 @@ func (m *Model) cycleHeadline(i int, cyc session.Cycle) string {
 // (e.g. "28m30s").
 func (m *Model) phaseTimeLeft() string {
 	return timeLeft(m.status.PhaseEndsAt.Sub(m.now))
+}
+
+// breakBlock renders the break row with the phase bar directly above it.
+func (m *Model) breakBlock() string {
+	line := breakPhaseStyle.Render("BREAK")
+	if bar := m.activePhaseBar(); bar != "" {
+		return bar + "\n" + line
+	}
+	return line
+}
+
+// activePhaseBar renders a 60-character progress bar for the running work or
+// break phase (empty when no clock is running).
+func (m *Model) activePhaseBar() string {
+	st := m.status
+	if st.Phase != session.PhaseWork && st.Phase != session.PhaseBreak {
+		return ""
+	}
+	remaining := st.PhaseEndsAt.Sub(m.now)
+	if remaining < 0 {
+		remaining = 0
+	}
+	total := st.WorkDuration
+	style := workPhaseStyle
+	if st.Phase == session.PhaseBreak {
+		total = st.BreakDuration
+		style = breakPhaseStyle
+	}
+	if total <= 0 {
+		total = 1
+	}
+	elapsed := total - remaining
+	if elapsed < 0 {
+		elapsed = 0
+	}
+	frac := float64(elapsed) / float64(total)
+	if frac > 1 {
+		frac = 1
+	}
+	filled := int(frac * 60)
+	return style.Render(strings.Repeat("#", filled) + strings.Repeat("-", 60-filled) + " " + m.phaseTimeLeft())
 }
 
 // reviewPromptView renders the inline review toggle line: "completed: yes no".

@@ -673,19 +673,23 @@ func TestFeedShowsOnlyCurrentCycle(t *testing.T) {
 	}
 
 	body := m.bodyView()
-	if !strings.Contains(body, "CYCLE 10: [work:10m0s] target 10") {
+	bar := strings.Repeat("#", 40) + strings.Repeat("-", 20) + " 10m0s"
+	if !strings.Contains(body, bar) {
+		t.Fatalf("phase bar missing from feed:\n%s", body)
+	}
+	if strings.Index(body, bar) > strings.Index(body, "CYCLE 10: [work]") {
+		t.Fatalf("phase bar should be above the phase line:\n%s", body)
+	}
+	if !strings.Contains(body, "CYCLE 10: [work] target 10") {
 		t.Fatalf("current cycle headline missing from the feed:\n%s", body)
 	}
 	if strings.Contains(body, "target: target 10") {
 		t.Fatalf("target attribute should be removed (shown on headline):\n%s", body)
 	}
-	if strings.Contains(body, "[") && strings.Contains(body, "#") {
-		t.Fatalf("progress bar should be removed:\n%s", body)
-	}
 	if !strings.Contains(body, "CYCLE 1: [done] target 1") || !strings.Contains(body, "CYCLE 9: [done] target 9") {
 		t.Fatalf("past cycles should show target and done marker:\n%s", body)
 	}
-	if strings.Index(body, "CYCLE 1: [done] target 1") > strings.Index(body, "CYCLE 10: [work:") {
+	if strings.Index(body, "CYCLE 1: [done] target 1") > strings.Index(body, "CYCLE 10: [work]") {
 		t.Fatalf("cycles should be in ascending order:\n%s", body)
 	}
 	if strings.Contains(body, "energy:") || strings.Contains(body, "morale:") || strings.Contains(body, "start:") {
@@ -754,7 +758,7 @@ func TestBreakCycleOrdering(t *testing.T) {
 	v := m.View()
 	// Cycles are ascending: done cycle 1, then BREAK, then planned cycle 2.
 	iDone := strings.Index(v, "CYCLE 1: [done] cycle 1")
-	iBar := strings.Index(v, "BREAK: 20m")
+	iBar := strings.Index(v, "BREAK")
 	iPlanned := strings.Index(v, "CYCLE 2: [next] cycle 2")
 	if iDone < 0 || iBar < 0 || iPlanned < 0 {
 		t.Fatalf("missing expected rows:\n%s", v)
@@ -830,7 +834,7 @@ func TestSessionCycleQuota(t *testing.T) {
 
 	m.form.fields[0].input.SetValue("cycle 1")
 	m.submit()
-	if v := m.View(); !strings.Contains(v, "CYCLE 1: [work:") || !strings.Contains(v, "CYCLE 2: []") {
+	if v := m.View(); !strings.Contains(v, "CYCLE 1: [work]") || !strings.Contains(v, "CYCLE 2: []") {
 		t.Fatalf("work view missing future placeholder:\n%s", v)
 	}
 
