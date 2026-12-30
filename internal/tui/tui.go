@@ -3,7 +3,6 @@ package tui
 import (
 	"fmt"
 	"io"
-	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -642,7 +641,6 @@ func (m *Model) headerView() string {
 // after the notes and before the cycles.
 func (m *Model) bodyView() string {
 	var b strings.Builder
-	b.WriteString(m.phaseBar())
 	if m.status.Phase == session.PhaseDone {
 		b.WriteString(m.debriefFeed())
 	}
@@ -761,93 +759,67 @@ func (m *Model) footerView() string {
 }
 
 func (m *Model) cycleFeed() string {
-	if len(m.state.Cycles) == 0 {
-		return ""
-	}
-	// Only the focused cycle is shown: the one being worked/reviewed, or (during
-	// break) the upcoming one. Past cycles stay off screen.
-	idx := m.status.Cycle - 1
-	if idx < 0 || idx >= len(m.state.Cycles) {
-		return ""
-	}
-	cyc := m.state.Cycles[idx]
 	var b strings.Builder
-	b.WriteString(m.cycleHeadline(idx, cyc) + "\n")
-	b.WriteString(fieldLine("target", cyc.Plan.Target))
-	b.WriteString(fieldLine("start", cyc.Plan.GetStarted))
-	b.WriteString(fieldLine("hazards", cyc.Plan.Hazards))
-	b.WriteString(fieldLine("energy", strconv.Itoa(cyc.Plan.Energy)))
-	b.WriteString(fieldLine("morale", strconv.Itoa(cyc.Plan.Morale)))
-	if cyc.Review != nil {
-		completed := "no"
-		if cyc.Review.CompletedTarget {
-			completed = "yes"
+	st := m.status
+	breakShown := false
+	for i, cyc := range m.state.Cycles {
+		n := i + 1
+		// The break precedes the upcoming cycle, so it appears just before it.
+		if st.Phase == session.PhaseBreak && st.Cycle == n {
+			b.WriteString(breakPhaseStyle.Render("BREAK: "+m.phaseMinutesLeft()) + "\n")
+			breakShown = true
 		}
-		b.WriteString(fieldLine("completed", completed))
-		b.WriteString(fieldLine("noteworthy", cyc.Review.Noteworthy))
-		b.WriteString(fieldLine("distractions", cyc.Review.Distractions))
-		b.WriteString(fieldLine("improve", cyc.Review.Improve))
+		b.WriteString(m.cycleHeadline(i, cyc) + "\n")
+		switch {
+		case st.Phase == session.PhaseWork && st.Cycle == n:
+			b.WriteString(fieldLine("start", cyc.Plan.GetStarted))
+			b.WriteString(fieldLine("hazards", cyc.Plan.Hazards))
+			b.WriteString(fieldLine("energy", strconv.Itoa(cyc.Plan.Energy)))
+			b.WriteString(fieldLine("morale", strconv.Itoa(cyc.Plan.Morale)))
+		case st.Phase == session.PhaseReview && st.Cycle == n:
+			b.WriteString(fieldLine("target", cyc.Plan.Target))
+			b.WriteString(fieldLine("start", cyc.Plan.GetStarted))
+			b.WriteString(fieldLine("hazards", cyc.Plan.Hazards))
+			b.WriteString(fieldLine("energy", strconv.Itoa(cyc.Plan.Energy)))
+			b.WriteString(fieldLine("morale", strconv.Itoa(cyc.Plan.Morale)))
+		case st.Phase == session.PhaseBreak && st.Cycle == n:
+			b.WriteString(fieldLineMuted("start", cyc.Plan.GetStarted))
+			b.WriteString(fieldLineMuted("hazards", cyc.Plan.Hazards))
+			b.WriteString(fieldLineMuted("energy", strconv.Itoa(cyc.Plan.Energy)))
+			b.WriteString(fieldLineMuted("morale", strconv.Itoa(cyc.Plan.Morale)))
+		}
+	}
+	if st.Phase == session.PhaseBreak && !breakShown {
+		b.WriteString(breakPhaseStyle.Render("BREAK: "+m.phaseMinutesLeft()) + "\n")
 	}
 	return b.String()
 }
 
-// cycleHeadline renders "CYCLE N - WORK" (or NEXT/REVIEW/PLANNED/DONE).
 func (m *Model) cycleHeadline(i int, cyc session.Cycle) string {
 	n := i + 1
 	st := m.status
 	switch {
 	case st.Phase == session.PhaseWork && st.Cycle == n:
-		return workPhaseStyle.Render(fmt.Sprintf("CYCLE %d - WORK %s", n, m.phaseProgressText()))
-	case st.Phase == session.PhaseBreak && st.Cycle == n:
-		return breakPhaseStyle.Render(fmt.Sprintf("CYCLE %d - NEXT", n))
+		return workPhaseStyle.Render(fmt.Sprintf("CYCLE %d: [work:%s] %s", n, m.phaseMinutesLeft(), cyc.Plan.Target))
 	case st.Phase == session.PhaseReview && st.Cycle == n && cyc.Review == nil:
-		return workPhaseStyle.Render(fmt.Sprintf("CYCLE %d - REVIEW", n))
+		return workPhaseStyle.Render(fmt.Sprintf("CYCLE %d: review", n))
 	case cyc.Review != nil:
-		return faintStyle.Render(fmt.Sprintf("CYCLE %d - DONE", n))
+		mark := "not done"
+		if cyc.Review.CompletedTarget {
+			mark = "done"
+		}
+		return faintStyle.Render(fmt.Sprintf("CYCLE %d: [%s] %s", n, mark, cyc.Plan.Target))
+	case st.Phase == session.PhaseBreak && st.Cycle == n:
+		return faintStyle.Render(fmt.Sprintf("CYCLE %d: [next] %s", n, cyc.Plan.Target))
 	default:
-		return faintStyle.Render(fmt.Sprintf("CYCLE %d - PLANNED", n))
+		return faintStyle.Render(fmt.Sprintf("CYCLE %d: planned", n))
 	}
 }
 
-// phaseBar renders the current work/break countdown as a standalone bar above
-// the cycle list (empty outside work/break).
-func (m *Model) phaseBar() string {
-	if m.status.Phase != session.PhaseBreak {
-		return ""
-	}
-	return breakPhaseStyle.Render("BREAK "+m.phaseProgressText()) + "\n\n"
-}
-
-// phaseProgressText renders "29m [####----]" for the current work/break phase.
-func (m *Model) phaseProgressText() string {
-	st := m.status
-	remaining := st.PhaseEndsAt.Sub(m.now)
-	if remaining < 0 {
-		remaining = 0
-	}
-	left := minutesLeft(remaining)
-	total := st.WorkDuration
-	if st.Phase == session.PhaseBreak {
-		total = st.BreakDuration
-	}
-	elapsed := total - remaining
-	if elapsed < 0 {
-		elapsed = 0
-	}
-	bar := progressBar(elapsed, total, barWidth(total))
-	return fmt.Sprintf("%s [%s]", left, bar)
-}
-
-// barWidth is one character per minute of the phase, capped at 60.
-func barWidth(total time.Duration) int {
-	w := int(math.Ceil(total.Minutes()))
-	if w < 1 {
-		w = 1
-	}
-	if w > 60 {
-		w = 60
-	}
-	return w
+// phaseMinutesLeft returns the rounded-up minutes remaining in the current
+// timed phase (e.g. "28m").
+func (m *Model) phaseMinutesLeft() string {
+	return minutesLeft(m.status.PhaseEndsAt.Sub(m.now))
 }
 
 // fieldLine renders "  label: value" in the same style as the session header
@@ -857,7 +829,16 @@ func fieldLine(label, value string) string {
 	if strings.TrimSpace(value) == "" {
 		return ""
 	}
-	return faintStyle.Render("  "+label+": ") + valueStyle.Render(value) + "\n"
+	return faintStyle.Render(label+": ") + valueStyle.Render(value) + "\n"
+}
+
+// fieldLineMuted renders a label: value line entirely in gray (planned cycle
+// shown during a break).
+func fieldLineMuted(label, value string) string {
+	if strings.TrimSpace(value) == "" {
+		return ""
+	}
+	return faintStyle.Render(label+": "+value) + "\n"
 }
 
 func (m *Model) debriefFeed() string {
@@ -911,22 +892,4 @@ func (m *Model) confirmBox() string {
 		b.WriteString("  End this work phase early and go to review?\n")
 	}
 	return b.String()
-}
-
-func progressBar(elapsed, total time.Duration, width int) string {
-	if width < 10 {
-		width = 10
-	}
-	if total <= 0 {
-		total = 1
-	}
-	frac := float64(elapsed) / float64(total)
-	if frac < 0 {
-		frac = 0
-	}
-	if frac > 1 {
-		frac = 1
-	}
-	filled := int(frac * float64(width))
-	return strings.Repeat("█", filled) + strings.Repeat("░", width-filled)
 }

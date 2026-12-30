@@ -681,11 +681,23 @@ func TestFeedShowsOnlyCurrentCycle(t *testing.T) {
 	}
 
 	body := m.bodyView()
-	if !strings.Contains(body, "CYCLE 10 - WORK 10m [") {
-		t.Fatalf("current cycle with bar missing from the feed:\n%s", body)
+	if !strings.Contains(body, "CYCLE 10: [work:10m] target 10") {
+		t.Fatalf("current cycle headline missing from the feed:\n%s", body)
 	}
-	if strings.Contains(body, "CYCLE 9") || strings.Contains(body, "CYCLE 1 -") {
-		t.Fatalf("past cycles should not be shown:\n%s", body)
+	if strings.Contains(body, "target: target 10") {
+		t.Fatalf("target attribute should be removed (shown on headline):\n%s", body)
+	}
+	if strings.Contains(body, "[") && strings.Contains(body, "#") {
+		t.Fatalf("progress bar should be removed:\n%s", body)
+	}
+	if !strings.Contains(body, "CYCLE 1: [done] target 1") || !strings.Contains(body, "CYCLE 9: [done] target 9") {
+		t.Fatalf("past cycles should show target and done marker:\n%s", body)
+	}
+	if strings.Index(body, "CYCLE 1: [done] target 1") > strings.Index(body, "CYCLE 10: [work:") {
+		t.Fatalf("cycles should be in ascending order:\n%s", body)
+	}
+	if !strings.Contains(body, "energy: 5") || !strings.Contains(body, "morale: 5") {
+		t.Fatalf("active cycle attributes missing:\n%s", body)
 	}
 	// Notes render in the session header, not in the cycle feed.
 	if !strings.Contains(m.headerView(), "notes:") || !strings.Contains(m.headerView(), "note 1") || !strings.Contains(m.headerView(), "note 2") {
@@ -747,20 +759,18 @@ func TestBreakCycleOrdering(t *testing.T) {
 	}
 
 	v := m.View()
-	// The break bar is decoupled and sits above the cycles, which are in
-	// reverse order (upcoming cycle 2 above the current cycle 1).
-	iBar := strings.Index(v, "BREAK 20m [")
-	iUpcoming := strings.Index(v, "CYCLE 2 - NEXT")
-	if iBar < 0 {
-		t.Fatalf("missing standalone break bar:\n%s", v)
+	// Cycles are ascending: done cycle 1, then BREAK, then planned cycle 2.
+	iDone := strings.Index(v, "CYCLE 1: [done] cycle 1")
+	iBar := strings.Index(v, "BREAK: 20m")
+	iPlanned := strings.Index(v, "CYCLE 2: [next] cycle 2")
+	if iDone < 0 || iBar < 0 || iPlanned < 0 {
+		t.Fatalf("missing expected rows:\n%s", v)
 	}
-	if iUpcoming < 0 {
-		t.Fatalf("missing upcoming cycle headline:\n%s", v)
+	if iDone > iBar || iBar > iPlanned {
+		t.Fatalf("expected order: done cycle, BREAK, planned cycle:\n%s", v)
 	}
-	if iBar > iUpcoming {
-		t.Fatalf("break bar should be above the cycle:\n%s", v)
-	}
-	if strings.Contains(v, "CYCLE 1 - DONE") {
-		t.Fatalf("past cycle should not be shown:\n%s", v)
+	// The planned cycle shows its plan items (all gray during break).
+	if strings.Contains(v, "target: cycle 2") || !strings.Contains(v, "energy: 5") {
+		t.Fatalf("planned cycle attributes wrong during break:\n%s", v)
 	}
 }
