@@ -773,31 +773,20 @@ func (m *Model) cycleFeed() string {
 	cyc := m.state.Cycles[idx]
 	var b strings.Builder
 	b.WriteString(m.cycleHeadline(idx, cyc) + "\n")
-	b.WriteString(m.chatLine(false, "PLAN", "target: "+cyc.Plan.Target))
-	var details []string
-	if cyc.Plan.GetStarted != "" {
-		details = append(details, "start: "+cyc.Plan.GetStarted)
-	}
-	if cyc.Plan.Hazards != "" {
-		details = append(details, "hazards: "+cyc.Plan.Hazards)
-	}
-	details = append(details, fmt.Sprintf("energy %d", cyc.Plan.Energy), fmt.Sprintf("morale %d", cyc.Plan.Morale))
-	b.WriteString(m.chatContinuation(false, strings.Join(details, " · ")))
+	b.WriteString(fieldLine("target", cyc.Plan.Target))
+	b.WriteString(fieldLine("start", cyc.Plan.GetStarted))
+	b.WriteString(fieldLine("hazards", cyc.Plan.Hazards))
+	b.WriteString(fieldLine("energy", strconv.Itoa(cyc.Plan.Energy)))
+	b.WriteString(fieldLine("morale", strconv.Itoa(cyc.Plan.Morale)))
 	if cyc.Review != nil {
-		mark := "[ ] target not completed"
+		completed := "no"
 		if cyc.Review.CompletedTarget {
-			mark = "[x] target completed"
+			completed = "yes"
 		}
-		b.WriteString(m.chatLine(false, "REVIEW", mark))
-		for _, kv := range []struct{ k, v string }{
-			{"noteworthy", cyc.Review.Noteworthy},
-			{"distractions", cyc.Review.Distractions},
-			{"improve", cyc.Review.Improve},
-		} {
-			if kv.v != "" {
-				b.WriteString(m.chatContinuation(false, kv.k+": "+kv.v))
-			}
-		}
+		b.WriteString(fieldLine("completed", completed))
+		b.WriteString(fieldLine("noteworthy", cyc.Review.Noteworthy))
+		b.WriteString(fieldLine("distractions", cyc.Review.Distractions))
+		b.WriteString(fieldLine("improve", cyc.Review.Improve))
 	}
 	return b.String()
 }
@@ -861,30 +850,14 @@ func barWidth(total time.Duration) int {
 	return w
 }
 
-// chatLine renders a feed message with a fixed-width label gutter. The label
-// and padding are styled separately so muted (gray) rendering never re-styles
-// another style's escape codes, which keeps columns aligned.
-func (m *Model) chatLine(muted bool, label, text string) string {
-	ls := sectionStyle
-	if muted {
-		ls = faintStyle
-		text = faintStyle.Render(text)
+// fieldLine renders "  label: value" in the same style as the session header
+// (a faint lowercase label followed by a colon and the value). Empty values
+// render nothing.
+func fieldLine(label, value string) string {
+	if strings.TrimSpace(value) == "" {
+		return ""
 	}
-	gutter := ls.Render(label) + strings.Repeat(" ", m.labelGutter()-len(label))
-	return "  " + gutter + " " + text + "\n"
-}
-
-func (m *Model) chatContinuation(muted bool, text string) string {
-	ts := valueStyle
-	if muted {
-		ts = faintStyle
-	}
-	return "  " + strings.Repeat(" ", m.labelGutter()) + " " + ts.Render(text) + "\n"
-}
-
-// labelGutter is the fixed width reserved for feed labels (PLAN/NOTE/REVIEW).
-func (m *Model) labelGutter() int {
-	return 8
+	return faintStyle.Render("  "+label+": ") + valueStyle.Render(value) + "\n"
 }
 
 func (m *Model) debriefFeed() string {
@@ -892,20 +865,20 @@ func (m *Model) debriefFeed() string {
 	d := m.state.Debrief
 	wrote := false
 	for _, kv := range []struct{ k, v string }{
-		{"Done", d.Done},
-		{"Compared to normal", d.Compare},
-		{"Bogged down", d.Bogged},
-		{"Went well", d.WentWell},
-		{"Takeaways", d.Takeaways},
+		{"done", d.Done},
+		{"compared to normal", d.Compare},
+		{"bogged down", d.Bogged},
+		{"went well", d.WentWell},
+		{"takeaways", d.Takeaways},
 	} {
-		if kv.v == "" {
+		if strings.TrimSpace(kv.v) == "" {
 			continue
 		}
 		if !wrote {
 			b.WriteString(sectionStyle.Render("DEBRIEF") + "\n")
 			wrote = true
 		}
-		b.WriteString(m.chatLine(false, strings.ToUpper(kv.k), kv.v))
+		b.WriteString(fieldLine(kv.k, kv.v))
 	}
 	if wrote {
 		b.WriteString("\n")
