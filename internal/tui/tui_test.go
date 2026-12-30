@@ -683,17 +683,11 @@ func TestFeedShowsOnlyCurrentCycle(t *testing.T) {
 	if !strings.Contains(body, "NOTES") || !strings.Contains(body, "c1 work: note 1") {
 		t.Fatalf("session notes should be at the top of the feed:\n%s", body)
 	}
-	if !strings.Contains(body, "WORK 10m [") {
-		t.Fatalf("phase bar missing from the feed:\n%s", body)
-	}
-	if !strings.Contains(body, "CYCLE 10 - WORK") {
-		t.Fatalf("current cycle missing from the feed:\n%s", body)
+	if !strings.Contains(body, "CYCLE 10 - WORK 10m [") {
+		t.Fatalf("current cycle with bar missing from the feed:\n%s", body)
 	}
 	if strings.Contains(body, "CYCLE 9") || strings.Contains(body, "CYCLE 1 -") {
 		t.Fatalf("past cycles should not be shown:\n%s", body)
-	}
-	if strings.Index(body, "WORK 10m [") > strings.Index(body, "CYCLE 10 -") {
-		t.Fatalf("phase bar should be above the cycle:\n%s", body)
 	}
 
 	// Input (note form) is anchored at the bottom above the key hints.

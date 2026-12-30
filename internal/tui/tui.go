@@ -618,13 +618,12 @@ func (m *Model) headerView() string {
 	var b strings.Builder
 
 	goal := strings.TrimSpace(m.state.Prepare.Goal)
-	b.WriteString(titleStyle.Render(fmt.Sprintf("SESSION %d", m.app.SessionNumber())))
 	if goal == "" {
-		b.WriteString("  " + faintStyle.Render("(finish prepare below)"))
+		b.WriteString(titleStyle.Render(fmt.Sprintf("SESSION %d", m.app.SessionNumber())) + "  " + faintStyle.Render("(finish prepare below)") + "\n")
+	} else {
+		b.WriteString(titleStyle.Render(fmt.Sprintf("SESSION %d: ", m.app.SessionNumber())) + valueStyle.Render(goal) + "\n")
 	}
-	b.WriteString("\n")
 	for _, kv := range []struct{ k, v string }{
-		{"goal", m.state.Prepare.Goal},
 		{"done when", m.state.Prepare.Done},
 		{"why", m.state.Prepare.Why},
 		{"risks", m.state.Prepare.Risks},
@@ -812,7 +811,7 @@ func (m *Model) cycleHeadline(i int, cyc session.Cycle) string {
 	st := m.status
 	switch {
 	case st.Phase == session.PhaseWork && st.Cycle == n:
-		return workPhaseStyle.Render(fmt.Sprintf("CYCLE %d - WORK", n))
+		return workPhaseStyle.Render(fmt.Sprintf("CYCLE %d - WORK %s", n, m.phaseProgressText()))
 	case st.Phase == session.PhaseBreak && st.Cycle == n:
 		return breakPhaseStyle.Render(fmt.Sprintf("CYCLE %d - NEXT", n))
 	case st.Phase == session.PhaseReview && st.Cycle == n && cyc.Review == nil:
@@ -827,29 +826,30 @@ func (m *Model) cycleHeadline(i int, cyc session.Cycle) string {
 // phaseBar renders the current work/break countdown as a standalone bar above
 // the cycle list (empty outside work/break).
 func (m *Model) phaseBar() string {
-	st := m.status
-	if st.Phase != session.PhaseWork && st.Phase != session.PhaseBreak {
+	if m.status.Phase != session.PhaseBreak {
 		return ""
 	}
+	return breakPhaseStyle.Render("BREAK "+m.phaseProgressText()) + "\n\n"
+}
+
+// phaseProgressText renders "29m [####----]" for the current work/break phase.
+func (m *Model) phaseProgressText() string {
+	st := m.status
 	remaining := st.PhaseEndsAt.Sub(m.now)
 	if remaining < 0 {
 		remaining = 0
 	}
 	left := minutesLeft(remaining)
 	total := st.WorkDuration
-	label := "WORK"
-	style := workPhaseStyle
 	if st.Phase == session.PhaseBreak {
 		total = st.BreakDuration
-		label = "BREAK"
-		style = breakPhaseStyle
 	}
 	elapsed := total - remaining
 	if elapsed < 0 {
 		elapsed = 0
 	}
 	bar := progressBar(elapsed, total, barWidth(total))
-	return style.Render(fmt.Sprintf("%s %s [%s]", label, left, bar)) + "\n\n"
+	return fmt.Sprintf("%s [%s]", left, bar)
 }
 
 // barWidth is one character per minute of the phase, capped at 60.
